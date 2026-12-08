@@ -1,5 +1,5 @@
 # Stage 1: Build frontend
-FROM node:26.13.1-alpine3.24 AS frontend-builder
+FROM node:26.14.0-alpine3.24 AS frontend-builder
 
 RUN npm install -g pnpm@12.21.0
 
@@ -36,7 +36,7 @@ WORKDIR /src/backend
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o autoget ./cmd/main.go
 
 # Stage 3: Deploy image
-FROM alpine:3.24 AS deploy
+FROM alpine:3.25 AS deploy
 
 # Install runtime dependencies
 RUN apk --no-cache add ca-certificates tzdata
