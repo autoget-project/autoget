@@ -31,7 +31,7 @@ WORKDIR /src/organizer
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/organizer ./cmd/server
 
 # ---- Runtime stage ---------------------------------------------------------
-FROM alpine:3.24 AS deploy
+FROM alpine:3.25 AS deploy
 
 ARG UID
 ARG GID
