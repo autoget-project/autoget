@@ -150,4 +150,12 @@ describe("search-view", () => {
     ]);
     expect(items.every((b) => b.type === "button")).toBe(true);
   });
+
+  it("renders resource-list outside the max-w-6xl search card", async () => {
+    fetchIndexers.mockResolvedValue(["mteam"]);
+    const el = await mount("/search?keyword=matrix&indexer=mteam");
+    const list = el.shadowRoot?.querySelector("resource-list");
+    expect(list).not.toBeNull();
+    expect(list?.closest(".max-w-6xl")).toBeNull();
+  });
 });

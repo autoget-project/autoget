@@ -296,11 +296,11 @@ export class SearchView extends LitElement {
       <div class="flex flex-col h-screen">
         <app-navbar activePage="search"></app-navbar>
         <div
-          class="p-2 bg-base-200 text-base-content flex flex-col items-center overflow-y-auto"
+          class="grow p-2 sm:p-4 bg-base-200 text-base-content flex flex-col items-center overflow-y-auto"
           @scroll=${(e: Event) => scrollableOnScroll(e.currentTarget as HTMLElement)}
         >
           <div
-            class="bg-base-100 p-1 sm:p-6 rounded-2xl shadow-xl w-full max-w-6xl border border-base-300"
+            class="bg-base-100 p-2 sm:p-6 rounded-2xl shadow-xl w-full max-w-6xl border border-base-300"
           >
             <form @submit=${this.handleSearch} class="mb-2">
               <div class="join w-full">
@@ -401,9 +401,11 @@ export class SearchView extends LitElement {
                   `
                 : ""
             }
-            ${
-              this.currentKeyword || this.currentIndexer || this.currentCategory
-                ? html`
+          </div>
+          ${
+            this.currentKeyword || this.currentIndexer || this.currentCategory
+              ? html`
+                  <div class="w-full mt-4">
                     ${
                       this.currentKeyword
                         ? html`<h2 class="text-xl font-semibold mb-4 text-base-content">
@@ -417,10 +419,10 @@ export class SearchView extends LitElement {
                       .category=${this.currentCategory}
                       .page=${this.currentPage}
                     ></resource-list>
-                  `
-                : ""
-            }
-          </div>
+                  </div>
+                `
+              : ""
+          }
         </div>
       </div>
     `;
