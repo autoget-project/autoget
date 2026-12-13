@@ -1,4 +1,12 @@
-import { html, LitElement, nothing, unsafeCSS, css, type TemplateResult } from "lit";
+import {
+  html,
+  LitElement,
+  nothing,
+  unsafeCSS,
+  css,
+  type PropertyValues,
+  type TemplateResult,
+} from "lit";
 import { customElement, state, query } from "lit/decorators.js";
 
 import {
@@ -10,6 +18,7 @@ import {
 import { renderError } from "./error_alert";
 import { formatBytes } from "../utils/format";
 import { externalLink } from "../utils/links";
+import { renderSafeMarkdown } from "../utils/markdown";
 import globalStyles from "/src/index.css?inline";
 import "./download_button.js";
 
@@ -24,6 +33,96 @@ export class ResourceDetailDialog extends LitElement {
       dialog::backdrop {
         overflow: hidden;
         overscroll-behavior: contain;
+      }
+      .md-content > :first-child {
+        margin-top: 0;
+      }
+      .md-content > :last-child {
+        margin-bottom: 0;
+      }
+      .md-content p {
+        margin: 0.5rem 0;
+      }
+      .md-content h1,
+      .md-content h2,
+      .md-content h3,
+      .md-content h4,
+      .md-content h5,
+      .md-content h6 {
+        font-weight: 600;
+        margin: 0.75rem 0 0.375rem;
+        line-height: 1.3;
+      }
+      .md-content h1 {
+        font-size: 1.25rem;
+      }
+      .md-content h2 {
+        font-size: 1.125rem;
+      }
+      .md-content h3 {
+        font-size: 1rem;
+      }
+      .md-content ul,
+      .md-content ol {
+        margin: 0.5rem 0;
+        padding-left: 1.5rem;
+      }
+      .md-content ul {
+        list-style: disc;
+      }
+      .md-content ol {
+        list-style: decimal;
+      }
+      .md-content blockquote {
+        margin: 0.5rem 0;
+        padding-left: 0.75rem;
+        border-left: 3px solid color-mix(in oklab, currentColor 25%, transparent);
+        opacity: 0.85;
+      }
+      .md-content pre {
+        margin: 0.5rem 0;
+        padding: 0.5rem 0.75rem;
+        border-radius: 0.375rem;
+        background: color-mix(in oklab, currentColor 8%, transparent);
+        overflow-x: auto;
+        font-size: 0.75rem;
+      }
+      .md-content code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.85em;
+      }
+      .md-content :not(pre) > code {
+        padding: 0.1rem 0.3rem;
+        border-radius: 0.25rem;
+        background: color-mix(in oklab, currentColor 10%, transparent);
+      }
+      .md-content a {
+        color: var(--color-primary, currentColor);
+        text-decoration: underline;
+        word-break: break-all;
+      }
+      .md-content img {
+        max-width: 100%;
+        height: auto;
+        border-radius: 0.5rem;
+        margin: 0.5rem 0;
+      }
+      .md-content table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 0.5rem 0;
+        font-size: 0.8125rem;
+      }
+      .md-content th,
+      .md-content td {
+        border: 1px solid color-mix(in oklab, currentColor 20%, transparent);
+        padding: 0.25rem 0.5rem;
+        text-align: left;
+      }
+      .md-content hr {
+        margin: 0.75rem 0;
+        border: 0;
+        border-top: 1px solid color-mix(in oklab, currentColor 20%, transparent);
       }
     `,
   ];
@@ -47,6 +146,7 @@ export class ResourceDetailDialog extends LitElement {
   private error: string | null = null;
 
   private requestSeq = 0;
+  private mdRenderSeq = 0;
 
   // Shows the list data at once, then loads the detail.
   public open(indexerId: string, resource: Resource): void {
@@ -86,7 +186,28 @@ export class ResourceDetailDialog extends LitElement {
   private handleClose = () => {
     // Invalidate any in-flight request once the dialog is dismissed.
     this.requestSeq++;
+    this.mdRenderSeq++;
   };
+
+  protected override updated(changed: PropertyValues): void {
+    if (!changed.has("detail")) return;
+    const description = this.detail?.description;
+    if (description && this.renderRoot.querySelector(".md-content")) {
+      void this.renderDescriptionContent(description);
+    } else {
+      this.mdRenderSeq++;
+    }
+  }
+
+  private async renderDescriptionContent(description: string): Promise<void> {
+    const seq = ++this.mdRenderSeq;
+    const tmp = document.createElement("div");
+    await renderSafeMarkdown(tmp, description);
+    if (seq !== this.mdRenderSeq) return;
+    const container = this.renderRoot.querySelector(".md-content");
+    if (!container) return;
+    container.replaceChildren(...tmp.childNodes);
+  }
 
   private renderFiles(detail: ResourceDetail): TemplateResult | typeof nothing {
     const files = detail.files ?? [];
@@ -110,7 +231,7 @@ export class ResourceDetailDialog extends LitElement {
     `;
   }
 
-  // Text only: BBCode and markdown stay raw, never rendered as HTML.
+  // Text only: mediainfo stays raw, never rendered as HTML.
   private renderText(title: string, text: string | undefined): TemplateResult | typeof nothing {
     if (!text) return nothing;
     return html`
@@ -118,6 +239,18 @@ export class ResourceDetailDialog extends LitElement {
         <summary class="collapse-title font-medium">${title}</summary>
         <div class="collapse-content">
           <pre class="text-xs whitespace-pre-wrap break-all">${text}</pre>
+        </div>
+      </details>
+    `;
+  }
+
+  private renderDescription(description: string | undefined): TemplateResult | typeof nothing {
+    if (!description) return nothing;
+    return html`
+      <details class="collapse collapse-arrow bg-base-200 mt-3">
+        <summary class="collapse-title font-medium">Description</summary>
+        <div class="collapse-content">
+          <div class="md-content text-sm break-words"></div>
         </div>
       </details>
     `;
@@ -170,7 +303,7 @@ export class ResourceDetailDialog extends LitElement {
                   : nothing
               }
               ${this.renderFiles(detail)} ${this.renderText("Mediainfo", detail.mediainfo)}
-              ${this.renderText("Description", detail.description)}
+              ${this.renderDescription(detail.description)}
             `
           : nothing
       }

@@ -43,6 +43,8 @@ async function settle(el: Dlg): Promise<void> {
     await Promise.resolve();
     await el.updateComplete;
   }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await el.updateComplete;
 }
 
 async function mount(): Promise<Dlg> {
@@ -89,16 +91,30 @@ describe("resource-detail-dialog", () => {
     expect(rows.length).toBe(2);
     expect(el.shadowRoot?.textContent).toContain("Files (2, 3 KB)");
     expect(el.shadowRoot?.textContent).toContain("MI");
-    expect(el.shadowRoot?.textContent).toContain("DESC");
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.textContent).toContain("DESC");
+    });
   });
 
-  it("renders the description as text, not HTML", async () => {
-    fetchDetail.mockResolvedValue({ ...resource(), description: "<script>x</script>" });
+  it("renders description as safe markdown and strips script tags", async () => {
+    fetchDetail.mockResolvedValue({
+      ...resource(),
+      description:
+        "**Bold** text\n\n![Poster](https://example.com/poster.jpg)\n\n<script>x</script>",
+    });
     const el = await mount();
     el.open("idx", resource());
     await settle(el);
-    expect(el.shadowRoot?.querySelector("pre script")).toBeNull();
-    expect(el.shadowRoot?.querySelector("pre")?.textContent).toBe("<script>x</script>");
+    const mdContent = el.shadowRoot?.querySelector(".md-content");
+    expect(mdContent).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(mdContent?.querySelector("strong")?.textContent).toBe("Bold");
+    });
+    expect(mdContent?.querySelector("script")).toBeNull();
+    const img = mdContent?.querySelector("img");
+    expect(img?.getAttribute("src")).toBe("https://example.com/poster.jpg");
+    expect(img?.getAttribute("loading")).toBe("lazy");
+    expect(img?.getAttribute("referrerpolicy")).toBe("no-referrer");
   });
 
   it("shows an error and retries", async () => {
@@ -126,7 +142,9 @@ describe("resource-detail-dialog", () => {
     await settle(el);
     resolveFirst({ ...resource({ id: "1" }), description: "FIRST" });
     await settle(el);
-    expect(el.shadowRoot?.textContent).toContain("SECOND");
+    await vi.waitFor(() => {
+      expect(el.shadowRoot?.textContent).toContain("SECOND");
+    });
     expect(el.shadowRoot?.textContent).not.toContain("FIRST");
   });
 
