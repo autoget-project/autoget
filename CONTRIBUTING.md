@@ -21,7 +21,7 @@ runs `goimports -local` with that prefix per module.
 ## Tooling
 
 Versions used in CI (`.github/workflows/ci.yml`): Go (see `GO_VERSION`), Node 26, pnpm
-12.21.0, goimports v0.52.0, golangci-lint v2.15.0, govulncheck v1.9.0.
+12.29.0, goimports v0.54.0, golangci-lint v2.16.0, govulncheck v1.11.0.
 
 ## Commands
 
