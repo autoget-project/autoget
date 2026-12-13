@@ -401,19 +401,19 @@ export class ResourceList extends LitElement {
                 @click=${() => this.openDetail(resource)}
               >
                 <span class="icon-[ph--info-bold]" style="width: 1.1em; height: 1.1em;"></span>
-                <span>Info</span>
+                <span>Details</span>
               </button>
               ${
                 externalLink({
                   url: resource.detailsUrl,
                   class: "btn btn-xs btn-ghost gap-1 text-base-content/70 hover:text-base-content",
                   title: "Open on indexer",
-                  label: `Open details for ${resource.title || "Untitled Resource"} on the indexer`,
+                  label: `Open original page for ${resource.title || "Untitled Resource"} on the indexer`,
                   content: html`<span
                       class="icon-[ph--arrow-square-out-bold]"
                       style="width: 1.1em; height: 1.1em;"
                     ></span>
-                    <span>Details</span>`,
+                    <span>Original</span>`,
                 }) ?? nothing
               }
             </div>

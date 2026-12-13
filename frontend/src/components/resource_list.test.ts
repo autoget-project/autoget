@@ -107,8 +107,12 @@ describe("resource-list", () => {
     expect(el.shadowRoot?.querySelectorAll("download-button").length).toBe(2);
   });
 
-  it("opens the detail dialog from the Info button, not the title", async () => {
-    fetchRes.mockResolvedValue(response([resource({ id: "7", title: "Alpha" })]));
+  it("opens the detail dialog from the Details button, not the title", async () => {
+    fetchRes.mockResolvedValue(
+      response([
+        resource({ id: "7", title: "Alpha", detailsUrl: "https://example.com/torrent/1" }),
+      ]),
+    );
     const el = await mount();
     const dialog = el.shadowRoot?.querySelector("resource-detail-dialog") as HTMLElement & {
       open: (indexerId: string, resource: Resource) => void;
@@ -117,7 +121,15 @@ describe("resource-list", () => {
     expect(el.shadowRoot?.querySelector("h3 button")).toBeNull();
     el.shadowRoot?.querySelector<HTMLButtonElement>("h3")?.click();
     expect(dialog.open).not.toHaveBeenCalled();
-    el.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label^="Show details"]')?.click();
+    const detailsBtn = el.shadowRoot?.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Show details"]',
+    );
+    expect(detailsBtn?.textContent?.trim()).toBe("Details");
+    const originalLink = el.shadowRoot?.querySelector<HTMLAnchorElement>(
+      'a[href="https://example.com/torrent/1"]',
+    );
+    expect(originalLink?.textContent?.trim()).toBe("Original");
+    detailsBtn?.click();
     expect(dialog.open).toHaveBeenCalledWith("idx", expect.objectContaining({ id: "7" }));
   });
 
