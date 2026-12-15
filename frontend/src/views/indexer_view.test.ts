@@ -171,4 +171,89 @@ describe("indexer-view", () => {
     const el = await mount();
     expect(el.shadowRoot?.querySelector('button[aria-label="Close categories"]')).not.toBeNull();
   });
+
+  it("toggles category collapse and expand via the chevron button", async () => {
+    fetchCategories.mockResolvedValue([
+      { id: "c1", name: "Movies", subCategories: [{ id: "c2", name: "Action" }] },
+    ] as Category[]);
+    const el = await mount();
+    const toggleBtn = () =>
+      el.shadowRoot?.querySelector('button[aria-label="Toggle Movies"]') as HTMLButtonElement;
+    const links = () =>
+      [...(el.shadowRoot?.querySelectorAll("#left-panel-categories a") ?? [])].map((a) =>
+        a.getAttribute("href"),
+      );
+
+    expect(toggleBtn().getAttribute("aria-expanded")).toBe("true");
+    expect(links()).toEqual(["/indexers/mteam/c1", "/indexers/mteam/c2"]);
+
+    toggleBtn().click();
+    await el.updateComplete;
+    expect(toggleBtn().getAttribute("aria-expanded")).toBe("false");
+    expect(links()).toEqual(["/indexers/mteam/c1"]);
+
+    toggleBtn().click();
+    await el.updateComplete;
+    expect(toggleBtn().getAttribute("aria-expanded")).toBe("true");
+    expect(links()).toEqual(["/indexers/mteam/c1", "/indexers/mteam/c2"]);
+  });
+
+  it("sets aria-current='page' only on the active category link", async () => {
+    fetchCategories.mockResolvedValue([
+      { id: "c1", name: "Movies", subCategories: [{ id: "c2", name: "Action" }] },
+    ] as Category[]);
+    const el = await mount();
+    const links = [...(el.shadowRoot?.querySelectorAll("#left-panel-categories a") ?? [])];
+    expect(links[0].hasAttribute("aria-current")).toBe(false);
+    expect(links[1].getAttribute("aria-current")).toBe("page");
+  });
+
+  it("resets collapsed categories when indexerId changes", async () => {
+    fetchCategories.mockResolvedValue([
+      { id: "c1", name: "Movies", subCategories: [{ id: "c2", name: "Action" }] },
+    ] as Category[]);
+    const el = await mount();
+    const toggleBtn = () =>
+      el.shadowRoot?.querySelector('button[aria-label="Toggle Movies"]') as HTMLButtonElement;
+
+    toggleBtn().click();
+    await el.updateComplete;
+    expect(toggleBtn().getAttribute("aria-expanded")).toBe("false");
+
+    el.indexerId = "nyaa";
+    await settle(el);
+    expect(toggleBtn().getAttribute("aria-expanded")).toBe("true");
+    expect(el.shadowRoot?.querySelectorAll("#left-panel-categories a").length).toBe(2);
+  });
+
+  it("keeps mobile drawer open on toggle click and closes it on category link click", async () => {
+    fetchCategories.mockResolvedValue([
+      { id: "c1", name: "Movies", subCategories: [{ id: "c2", name: "Action" }] },
+    ] as Category[]);
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn<(q: string) => MediaQueryList>().mockReturnValue({
+        matches: false,
+        addEventListener: vi.fn<() => void>(),
+        removeEventListener: vi.fn<() => void>(),
+      } as unknown as MediaQueryList),
+    );
+    const el = await mount();
+    const root = el.shadowRoot as ShadowRoot;
+    root.querySelector("div")?.dispatchEvent(new CustomEvent("sidebar-toggle"));
+    await el.updateComplete;
+    expect(root.querySelector(".fixed.inset-0")).not.toBeNull();
+
+    const toggleBtn = root.querySelector('button[aria-label="Toggle Movies"]') as HTMLButtonElement;
+    toggleBtn.click();
+    await el.updateComplete;
+    expect(root.querySelector(".fixed.inset-0")).not.toBeNull();
+
+    const categoryLink = root.querySelector("#left-panel-categories a") as HTMLAnchorElement;
+    categoryLink.addEventListener("click", (e) => e.preventDefault());
+    categoryLink.click();
+    await el.updateComplete;
+    expect(root.querySelector(".fixed.inset-0")).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });

@@ -1,4 +1,12 @@
-import { html, LitElement, unsafeCSS, css, type TemplateResult, type PropertyValues } from "lit";
+import {
+  html,
+  LitElement,
+  nothing,
+  unsafeCSS,
+  css,
+  type TemplateResult,
+  type PropertyValues,
+} from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
 import { type Category, errorMessage, fetchIndexerCategories, seg } from "../utils/api";
@@ -13,14 +21,6 @@ export class IndexerView extends LitElement {
   static styles = [
     unsafeCSS(globalStyles),
     css`
-      #left-panel-categories li ul {
-        margin-inline-start: 0.75rem;
-        padding-left: 0;
-      }
-      #left-panel-categories li a {
-        padding-left: 0.5rem;
-      }
-
       /* To prevent items from splitting across columns */
       .break-inside-avoid-column {
         break-inside: avoid-column;
@@ -36,6 +36,9 @@ export class IndexerView extends LitElement {
 
   @state()
   private categoriesError: string | null = null;
+
+  @state()
+  private collapsedCategories: Set<string> = new Set();
 
   @property({ type: String })
   public category: string = "";
@@ -118,34 +121,96 @@ export class IndexerView extends LitElement {
     target.addEventListener("pointercancel", onEnd);
   }
 
-  private renderCategory(category: Category): TemplateResult {
-    const isActive = this.category === category.id;
-    const activeClass = isActive ? "menu-active" : "";
+  private toggleCategory(categoryId: string, e: Event): void {
+    e.preventDefault();
+    e.stopPropagation();
+    const next = new Set(this.collapsedCategories);
+    if (next.has(categoryId)) {
+      next.delete(categoryId);
+    } else {
+      next.add(categoryId);
+    }
+    this.collapsedCategories = next;
+  }
 
-    if (category.subCategories && category.subCategories.length > 0) {
-      return html`
-        <li>
+  private handleCategoryLinkClick = (): void => {
+    if (!this.isDesktop) {
+      this.sidebarVisible = false;
+    }
+  };
+
+  private renderCategory(
+    category: Category,
+    depth = 0,
+    siblingsHaveChildren = false,
+  ): TemplateResult {
+    const isActive = this.category === category.id;
+    const hasChildren = Boolean(category.subCategories && category.subCategories.length > 0);
+    const isExpanded = !this.collapsedCategories.has(category.id);
+    const showIndentSlot = depth > 0 || siblingsHaveChildren;
+    const paddingStart = showIndentSlot ? `${0.25 + depth * 0.75}rem` : "0.75rem";
+    const rowStateClass = isActive
+      ? "bg-primary/15 text-primary font-medium"
+      : "hover:bg-base-content/8 hover:text-base-content";
+    const linkDepthClass = isActive
+      ? ""
+      : depth === 0
+        ? "text-sm font-semibold text-base-content"
+        : depth === 1
+          ? "text-sm font-medium text-base-content/85"
+          : "text-[13px] font-normal text-base-content/70";
+    const childrenHaveChildren = hasChildren
+      ? category.subCategories.some((c) => c.subCategories && c.subCategories.length > 0)
+      : false;
+
+    return html`
+      <li class="${depth === 0 ? "mt-1 first:mt-0" : ""}">
+        <div
+          class="flex items-center gap-0.5 rounded-lg transition-colors duration-150 ${rowStateClass}"
+          style="padding-inline-start: ${paddingStart}"
+        >
+          ${
+            hasChildren
+              ? html`<button
+                  type="button"
+                  class="flex items-center justify-center w-6 h-6 shrink-0 rounded-md text-base-content/50 hover:text-base-content hover:bg-base-content/10 focus-visible:outline-2 focus-visible:outline-primary"
+                  aria-expanded=${isExpanded ? "true" : "false"}
+                  aria-label="Toggle ${category.name}"
+                  @click=${(e: Event) => this.toggleCategory(category.id, e)}
+                >
+                  <span
+                    class="icon-[mdi--chevron-right] w-4 h-4 motion-safe:transition-transform motion-safe:duration-150 ${
+                      isExpanded ? "rotate-90" : ""
+                    }"
+                    aria-hidden="true"
+                  ></span>
+                </button>`
+              : showIndentSlot
+                ? html`<span class="w-6 shrink-0" aria-hidden="true"></span>`
+                : nothing
+          }
           <a
-            class="${activeClass} min-w-0"
             href="/indexers/${seg(this.indexerId)}/${seg(category.id)}"
+            aria-current=${isActive ? "page" : nothing}
+            class="flex-1 min-w-0 py-1.5 pr-2.5 rounded-lg truncate focus-visible:outline-2 focus-visible:outline-primary ${linkDepthClass}"
+            @click=${this.handleCategoryLinkClick}
           >
             <span class="truncate">${category.name}</span>
           </a>
-          <ul>
-            ${category.subCategories.map((child) => this.renderCategory(child))}
-          </ul>
-        </li>
-      `;
-    } else {
-      return html`<li>
-        <a
-          class="${activeClass} min-w-0"
-          href="/indexers/${seg(this.indexerId)}/${seg(category.id)}"
-        >
-          <span class="truncate">${category.name}</span>
-        </a>
-      </li> `;
-    }
+        </div>
+        ${
+          hasChildren && isExpanded
+            ? html`
+                <ul class="flex flex-col gap-0.5 mt-0.5">
+                  ${category.subCategories.map((child) =>
+                    this.renderCategory(child, depth + 1, childrenHaveChildren),
+                  )}
+                </ul>
+              `
+            : nothing
+        }
+      </li>
+    `;
   }
 
   connectedCallback() {
@@ -191,6 +256,7 @@ export class IndexerView extends LitElement {
   protected willUpdate(changedProperties: PropertyValues): void {
     if (changedProperties.has("indexerId")) {
       this.categories = [];
+      this.collapsedCategories = new Set();
       void this.fetchIndexerCategories();
     }
 
@@ -270,16 +336,17 @@ export class IndexerView extends LitElement {
                 ✕
               </button>
             </div>
-            <ul
-              class="menu bg-base-200 rounded-box w-full p-2"
-              @click=${() => {
-                if (!isDesktop) {
-                  this.sidebarVisible = false;
-                }
-              }}
-            >
-              ${this.categories.map((category) => this.renderCategory(category))}
-            </ul>
+            <nav aria-label="Categories" class="p-2">
+              <ul class="flex flex-col gap-0.5 select-none">
+                ${this.categories.map((category) =>
+                  this.renderCategory(
+                    category,
+                    0,
+                    this.categories.some((c) => c.subCategories && c.subCategories.length > 0),
+                  ),
+                )}
+              </ul>
+            </nav>
             ${
               this.categoriesError
                 ? html`<div class="p-2">
