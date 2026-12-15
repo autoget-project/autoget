@@ -4,7 +4,9 @@ import {
   ApiError,
   apiFetch,
   buildUrl,
+  createSavedSearch,
   deleteDownload,
+  deleteSavedSearch,
   downloadResource,
   errorMessage,
   fetchDownloaderItems,
@@ -12,6 +14,7 @@ import {
   fetchIndexerCategories,
   fetchIndexerResources,
   fetchIndexers,
+  fetchSavedSearches,
   isAuthenticated,
   logout,
   organizeDownload,
@@ -767,5 +770,61 @@ describe("proactive token refresh", () => {
     expect(refreshCalls(mock)).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(refreshCalls(mock)).toHaveLength(2);
+  });
+});
+
+describe("saved searches API", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("fetchSavedSearches returns [] on null", async () => {
+    const mock = vi.fn<typeof fetch>().mockResolvedValue(res(200, null));
+    vi.stubGlobal("fetch", mock);
+    await expect(fetchSavedSearches()).resolves.toEqual([]);
+    expect(mock).toHaveBeenCalledWith("/api/v1/saved-searches", expect.any(Object));
+  });
+
+  it("createSavedSearch sends POST JSON and returns created item", async () => {
+    const created = {
+      id: 7,
+      name: "4K Movies",
+      indexer: "mteam",
+      category: "401",
+      category_name: "Movies",
+      keyword: "2160p",
+      created_at: "2026-12-15T00:00:00Z",
+    };
+    const mock = vi.fn<typeof fetch>().mockResolvedValue(res(201, created));
+    vi.stubGlobal("fetch", mock);
+
+    const got = await createSavedSearch({
+      name: "4K Movies",
+      indexer: "mteam",
+      category: "401",
+      category_name: "Movies",
+      keyword: "2160p",
+    });
+
+    expect(got).toEqual(created);
+    const [url, init] = mock.mock.calls[0];
+    expect(url).toBe("/api/v1/saved-searches");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      name: "4K Movies",
+      indexer: "mteam",
+      category: "401",
+      category_name: "Movies",
+      keyword: "2160p",
+    });
+  });
+
+  it("deleteSavedSearch calls DELETE with id", async () => {
+    const mock = vi.fn<typeof fetch>().mockResolvedValue(res(200, { status: "deleted" }));
+    vi.stubGlobal("fetch", mock);
+    await deleteSavedSearch(42);
+    const [url, init] = mock.mock.calls[0];
+    expect(url).toBe("/api/v1/saved-searches/42");
+    expect(init?.method).toBe("DELETE");
   });
 });

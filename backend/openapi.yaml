@@ -260,6 +260,88 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
         '500': {$ref: '#/components/responses/InternalError'}
         '503': {$ref: '#/components/responses/AuthUnavailable'}
+  /api/v1/saved-searches:
+    get:
+      tags: [indexers]
+      operationId: listSavedSearches
+      summary: List all saved searches
+      description: Ordered newest first.
+      responses:
+        '200':
+          description: The saved searches.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SavedSearch'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/AuthUnavailable'}
+    post:
+      tags: [indexers]
+      operationId: createSavedSearch
+      summary: Save a search query
+      description: Persists a bookmarked search for quick re-execution.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [indexer]
+              properties:
+                name: {type: string}
+                indexer: {type: string, minLength: 1}
+                category: {type: string}
+                category_name: {type: string}
+                keyword: {type: string}
+      responses:
+        '201':
+          description: Saved search created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedSearch'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/IndexerNotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/AuthUnavailable'}
+  /api/v1/saved-searches/{id}:
+    delete:
+      tags: [indexers]
+      operationId: deleteSavedSearch
+      summary: Delete a saved search
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 0}
+      responses:
+        '200':
+          description: Saved search deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [deleted]}
+        '400':
+          description: '`id` is not an unsigned integer.'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404':
+          description: Saved search not found.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/AuthUnavailable'}
   /api/v1/downloaders:
     get:
       tags: [downloads]
@@ -886,6 +968,17 @@ components:
         res_id: {type: string, description: Set once a notification search matched.}
         title: {type: string, description: Matched resource title.}
         url: {type: string, description: Matched resource link; may be a signed download URL, so do not render it as a link.}
+    SavedSearch:
+      type: object
+      required: [id, name, indexer, created_at]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        indexer: {type: string}
+        category: {type: string}
+        category_name: {type: string}
+        keyword: {type: string}
+        created_at: {type: string, format: date-time}
     DownloaderStatus:
       type: object
       required: [state, resources, total, page, page_size]

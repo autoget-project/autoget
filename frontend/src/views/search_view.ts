@@ -1,7 +1,16 @@
-import { html, LitElement, unsafeCSS, css, type TemplateResult } from "lit";
-import { customElement, state } from "lit/decorators.js";
+import { html, LitElement, nothing, unsafeCSS, css, type TemplateResult } from "lit";
+import { customElement, query, state } from "lit/decorators.js";
 
-import { fetchIndexers, fetchIndexerCategories, errorMessage, type Category } from "../utils/api";
+import {
+  createSavedSearch,
+  deleteSavedSearch,
+  errorMessage,
+  fetchIndexerCategories,
+  fetchIndexers,
+  fetchSavedSearches,
+  type Category,
+  type SavedSearch,
+} from "../utils/api";
 import { renderError } from "../components/error_alert";
 import "../components/navbar.ts";
 import "../components/resource_list.ts";
@@ -41,6 +50,13 @@ export class SearchView extends LitElement {
       }
       .break-inside-avoid-column {
         break-inside: avoid-column;
+      }
+      dialog:modal {
+        overscroll-behavior: contain;
+      }
+      dialog::backdrop {
+        overflow: hidden;
+        overscroll-behavior: contain;
       }
     `,
   ];
@@ -84,11 +100,33 @@ export class SearchView extends LitElement {
   @state()
   private loadError: string | null = null;
 
+  @state()
+  private savedSearches: SavedSearch[] = [];
+
+  @state()
+  private savedSearchError: string | null = null;
+
+  @state()
+  private saveName = "";
+
+  @state()
+  private savingSearch = false;
+
+  @state()
+  private saveDialogError: string | null = null;
+
+  @state()
+  private deletingSavedIds: Set<number> = new Set();
+
+  @query("#save-search-dialog")
+  private saveDialog?: HTMLDialogElement;
+
   connectedCallback() {
     super.connectedCallback();
     window.addEventListener("popstate", this.handlePopState);
     this.handlePopState(); // Initial call to set state from URL
     void this.loadIndexers();
+    void this.loadSavedSearches();
   }
 
   disconnectedCallback() {
@@ -163,6 +201,125 @@ export class SearchView extends LitElement {
     } catch (error) {
       console.error("Failed to fetch indexers:", error);
       this.loadError = `Failed to load indexers: ${errorMessage(error)}`;
+    }
+  }
+
+  private async loadSavedSearches() {
+    this.savedSearchError = null;
+    try {
+      this.savedSearches = await fetchSavedSearches();
+    } catch (error) {
+      console.error("Failed to fetch saved searches:", error);
+      this.savedSearchError = `Failed to load saved searches: ${errorMessage(error)}`;
+    }
+  }
+
+  private dismissSavedSearchError = () => {
+    this.savedSearchError = null;
+  };
+
+  private selectedCategoryId(): string {
+    return this.selectedCategoryPath[this.selectedCategoryPath.length - 1]?.id ?? "";
+  }
+
+  private selectedCategoryPathLabel(): string {
+    return this.selectedCategoryPath.map((c) => c.name).join(" / ");
+  }
+
+  private isMatchingSavedSearch(
+    s: SavedSearch,
+    indexer: string,
+    category: string,
+    keyword: string,
+  ): boolean {
+    return (
+      s.indexer === indexer && (s.category ?? "") === category && (s.keyword ?? "") === keyword
+    );
+  }
+
+  private applySavedSearch(s: SavedSearch) {
+    this.searchQuery = s.keyword ?? "";
+    this.showIndexerWarning = false;
+    this.isSearching = true;
+    this.requestUpdate();
+
+    const url = new URL(window.location.href);
+    url.searchParams.set("indexer", s.indexer);
+    url.searchParams.set("page", "1");
+    if (s.keyword) {
+      url.searchParams.set("keyword", s.keyword);
+    } else {
+      url.searchParams.delete("keyword");
+    }
+    if (s.category) {
+      url.searchParams.set("category", s.category);
+    } else {
+      url.searchParams.delete("category");
+    }
+    window.history.pushState({}, "", url.toString());
+    window.dispatchEvent(new PopStateEvent("popstate"));
+
+    const searchCollapse = this.shadowRoot?.getElementById("search-collapse") as HTMLInputElement;
+    if (searchCollapse) {
+      searchCollapse.checked = false;
+    }
+  }
+
+  private openSaveDialog = () => {
+    if (!this.selectedIndexer) {
+      this.showIndexerWarning = true;
+      this.requestUpdate();
+      return;
+    }
+    const keyword = this.searchQuery.trim();
+    const categoryLabel = this.selectedCategoryPathLabel();
+    this.saveName = keyword || categoryLabel || this.selectedIndexer;
+    this.saveDialogError = null;
+    if (this.saveDialog && !this.saveDialog.open) {
+      this.saveDialog.showModal();
+    }
+  };
+
+  private handleSaveDialogClose = () => {
+    this.saveDialogError = null;
+  };
+
+  private handleSaveSubmit = async (e: Event) => {
+    e.preventDefault();
+    if (this.savingSearch || !this.selectedIndexer) return;
+    this.savingSearch = true;
+    this.saveDialogError = null;
+    try {
+      const created = await createSavedSearch({
+        name: this.saveName.trim(),
+        indexer: this.selectedIndexer,
+        category: this.selectedCategoryId(),
+        category_name: this.selectedCategoryPathLabel(),
+        keyword: this.searchQuery.trim(),
+      });
+      this.savedSearches = [created, ...this.savedSearches];
+      this.saveDialog?.close();
+    } catch (error) {
+      this.saveDialogError = errorMessage(error);
+    } finally {
+      this.savingSearch = false;
+    }
+  };
+
+  private async handleDeleteSavedSearch(s: SavedSearch) {
+    if (this.deletingSavedIds.has(s.id)) return;
+    if (!confirm(`Delete saved search "${s.name}"?`)) return;
+    this.deletingSavedIds = new Set(this.deletingSavedIds).add(s.id);
+    this.savedSearchError = null;
+    try {
+      await deleteSavedSearch(s.id);
+      this.savedSearches = this.savedSearches.filter((item) => item.id !== s.id);
+    } catch (error) {
+      this.savedSearchError = `Failed to delete saved search: ${errorMessage(error)}`;
+    } finally {
+      const rest = new Set(this.deletingSavedIds);
+      rest.delete(s.id);
+      this.deletingSavedIds = rest;
     }
   }
 
@@ -288,10 +445,156 @@ export class SearchView extends LitElement {
           )}
         </div>
       </div>
+      ${this.renderSaveDialog()}
+    `;
+  }
+
+  private renderSavedSearches(): TemplateResult | typeof nothing {
+    if (!this.savedSearchError && this.savedSearches.length === 0) {
+      return nothing;
+    }
+    return html`
+      ${
+        this.savedSearchError
+          ? html`<div class="mt-2">
+              ${renderError(this.savedSearchError, undefined, this.dismissSavedSearchError)}
+            </div>`
+          : nothing
+      }
+      ${
+        this.savedSearches.length > 0
+          ? html`
+              <div class="flex flex-wrap items-center gap-2 mt-2" aria-label="Saved searches">
+                <span class="text-xs font-medium text-base-content/70">Saved:</span>
+                ${this.savedSearches.map((s) => {
+                  const active = this.isMatchingSavedSearch(
+                    s,
+                    this.currentIndexer,
+                    this.currentCategory,
+                    this.currentKeyword,
+                  );
+                  const busy = this.deletingSavedIds.has(s.id);
+                  const btnClass = active ? "btn-primary" : "btn-outline";
+                  return html`
+                    <div class="join">
+                      <button
+                        type="button"
+                        class="btn btn-xs sm:btn-sm join-item ${btnClass} gap-1.5"
+                        aria-pressed=${active}
+                        @click=${() => this.applySavedSearch(s)}
+                      >
+                        <span class="font-medium">${s.name}</span>
+                        <span class="opacity-70 text-xs">
+                          ${s.indexer}${s.category_name ? ` · ${s.category_name}` : ""}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-xs sm:btn-sm join-item ${btnClass} px-1.5"
+                        aria-label="Delete saved search ${s.name}"
+                        ?disabled=${busy}
+                        @click=${() => this.handleDeleteSavedSearch(s)}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  `;
+                })}
+              </div>
+            `
+          : nothing
+      }
+    `;
+  }
+
+  private renderSaveDialog(): TemplateResult {
+    const categoryLabel = this.selectedCategoryPathLabel();
+    const keyword = this.searchQuery.trim();
+    return html`
+      <dialog
+        id="save-search-dialog"
+        class="modal modal-bottom sm:modal-middle backdrop-blur-xs"
+        closedby="any"
+        aria-labelledby="save-search-title"
+        @close=${this.handleSaveDialogClose}
+      >
+        <div class="modal-box">
+          <div class="flex items-start justify-between gap-2">
+            <h1 id="save-search-title" class="font-bold text-lg">Save search</h1>
+            <button
+              type="button"
+              class="btn btn-sm btn-circle btn-ghost"
+              aria-label="Close"
+              @click=${() => this.saveDialog?.close()}
+            >
+              ✕
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-1.5 mt-3">
+            ${
+              this.selectedIndexer
+                ? html`<span class="badge badge-sm badge-neutral">${this.selectedIndexer}</span>`
+                : nothing
+            }
+            ${
+              categoryLabel
+                ? html`<span class="badge badge-sm badge-outline">${categoryLabel}</span>`
+                : nothing
+            }
+            ${
+              keyword
+                ? html`<span class="badge badge-sm badge-outline font-mono">${keyword}</span>`
+                : nothing
+            }
+          </div>
+          <form @submit=${this.handleSaveSubmit} class="mt-4 space-y-4">
+            <label class="form-control w-full">
+              <div class="label">
+                <span class="label-text">Name</span>
+              </div>
+              <input
+                type="text"
+                name="saved-search-name"
+                class="input input-bordered w-full"
+                placeholder="Name for this search"
+                .value=${this.saveName}
+                @input=${(e: Event) => {
+                  this.saveName = (e.target as HTMLInputElement).value;
+                }}
+                autofocus
+              />
+            </label>
+            ${
+              this.saveDialogError ? html`<div>${renderError(this.saveDialogError)}</div>` : nothing
+            }
+            <div class="modal-action">
+              <button type="button" class="btn btn-ghost" @click=${() => this.saveDialog?.close()}>
+                Cancel
+              </button>
+              <button type="submit" class="btn btn-primary" ?disabled=${this.savingSearch}>
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+        <form method="dialog" class="modal-backdrop">
+          <button type="submit">close</button>
+        </form>
+      </dialog>
     `;
   }
 
   render() {
+    const isSaved =
+      !!this.selectedIndexer &&
+      this.savedSearches.some((s) =>
+        this.isMatchingSavedSearch(
+          s,
+          this.selectedIndexer,
+          this.selectedCategoryId(),
+          this.searchQuery.trim(),
+        ),
+      );
     return html`
       <div class="flex flex-col h-screen">
         <app-navbar activePage="search"></app-navbar>
@@ -311,6 +614,21 @@ export class SearchView extends LitElement {
                   .value=${this.searchQuery}
                   @input=${this.handleSearchQueryInput}
                 />
+                <button
+                  type="button"
+                  class="btn join-item btn-ghost border border-base-300"
+                  title="Save search"
+                  aria-label="Save search"
+                  ?disabled=${!this.selectedIndexer}
+                  @click=${this.openSaveDialog}
+                >
+                  <span
+                    class="${
+                      isSaved ? "icon-[mdi--bookmark] text-primary" : "icon-[mdi--bookmark-outline]"
+                    }"
+                    style="width: 1.2em; height: 1.2em;"
+                  ></span>
+                </button>
                 <button class="btn join-item btn-primary" type="submit">
                   <span
                     class="icon-[material-symbols--search]"
@@ -319,6 +637,8 @@ export class SearchView extends LitElement {
                 </button>
               </div>
             </form>
+
+            ${this.renderSavedSearches()}
 
             <div class="collapse collapse-arrow mt-2">
               <input
@@ -425,6 +745,7 @@ export class SearchView extends LitElement {
           }
         </div>
       </div>
+      ${this.renderSaveDialog()}
     `;
   }
 }

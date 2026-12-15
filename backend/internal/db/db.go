@@ -72,5 +72,6 @@ func Migrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&DownloadStatus{},
 		&RSSSearch{},
+		&SavedSearch{},
 	)
 }

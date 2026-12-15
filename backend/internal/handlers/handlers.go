@@ -58,6 +58,9 @@ func (s *Service) SetupRouter(router *gin.RouterGroup) {
 	router.POST("/indexers/:indexer/registerSearch", s.indexerRegisterSearch)
 	router.GET("/searches", s.listSearches)
 	router.DELETE("/searches/:id", s.deleteSearch)
+	router.GET("/saved-searches", s.listSavedSearches)
+	router.POST("/saved-searches", s.createSavedSearch)
+	router.DELETE("/saved-searches/:id", s.deleteSavedSearch)
 
 	router.GET("/downloaders", s.listDownloaders)
 	router.GET("/downloaders/:downloader", s.getDownloaderStatuses)
@@ -243,6 +246,113 @@ func (s *Service) deleteSearch(c *gin.Context) {
 			return
 		}
 		respondError(c, 500, "failed to delete search", err)
+		return
+	}
+	c.JSON(200, gin.H{"status": "deleted"})
+}
+
+type createSavedSearchReq struct {
+	Name         string `json:"name"`
+	Indexer      string `json:"indexer" binding:"required"`
+	Category     string `json:"category"`
+	CategoryName string `json:"category_name"`
+	Keyword      string `json:"keyword"`
+}
+
+type savedSearchResponse struct {
+	ID           uint      `json:"id"`
+	Name         string    `json:"name"`
+	Indexer      string    `json:"indexer"`
+	Category     string    `json:"category,omitempty"`
+	CategoryName string    `json:"category_name,omitempty"`
+	Keyword      string    `json:"keyword,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+func toSavedSearchResponse(r *db.SavedSearch) savedSearchResponse {
+	return savedSearchResponse{
+		ID:           r.ID,
+		Name:         r.Name,
+		Indexer:      r.Indexer,
+		Category:     r.Category,
+		CategoryName: r.CategoryName,
+		Keyword:      r.Keyword,
+		CreatedAt:    r.CreatedAt,
+	}
+}
+
+func (s *Service) listSavedSearches(c *gin.Context) {
+	items, err := db.ListSavedSearches(s.db)
+	if err != nil {
+		respondError(c, 500, "failed to list saved searches", err)
+		return
+	}
+	resp := make([]savedSearchResponse, 0, len(items))
+	for _, item := range items {
+		resp = append(resp, toSavedSearchResponse(item))
+	}
+	c.JSON(200, resp)
+}
+
+func (s *Service) createSavedSearch(c *gin.Context) {
+	req := &createSavedSearchReq{}
+	if err := c.ShouldBindJSON(req); err != nil {
+		respondError(c, 400, "invalid request", err)
+		return
+	}
+
+	req.Name = strings.TrimSpace(req.Name)
+	req.Indexer = strings.TrimSpace(req.Indexer)
+	req.Category = strings.TrimSpace(req.Category)
+	req.CategoryName = strings.TrimSpace(req.CategoryName)
+	req.Keyword = strings.TrimSpace(req.Keyword)
+
+	if req.Indexer == "" {
+		c.JSON(400, gin.H{"error": "invalid request"})
+		return
+	}
+	if _, ok := s.indexers[req.Indexer]; !ok {
+		c.JSON(404, gin.H{"error": "Indexer not found"})
+		return
+	}
+	if req.Category == "" {
+		req.CategoryName = ""
+	}
+	if req.Name == "" {
+		for _, candidate := range []string{req.Keyword, req.CategoryName, req.Category, req.Indexer} {
+			if candidate != "" {
+				req.Name = candidate
+				break
+			}
+		}
+	}
+
+	item := &db.SavedSearch{
+		Name:         req.Name,
+		Indexer:      req.Indexer,
+		Category:     req.Category,
+		CategoryName: req.CategoryName,
+		Keyword:      req.Keyword,
+	}
+	if err := db.AddSavedSearch(s.db, item); err != nil {
+		respondError(c, 500, "failed to save search", err)
+		return
+	}
+	c.JSON(201, toSavedSearchResponse(item))
+}
+
+func (s *Service) deleteSavedSearch(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil {
+		c.JSON(400, gin.H{"error": "Invalid saved search id"})
+		return
+	}
+	if err := db.DeleteSavedSearch(s.db, uint(id)); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(404, gin.H{"error": "Saved search not found"})
+			return
+		}
+		respondError(c, 500, "failed to delete saved search", err)
 		return
 	}
 	c.JSON(200, gin.H{"status": "deleted"})

@@ -864,6 +864,45 @@ export async function registerSearch(
   });
 }
 
+export interface SavedSearch {
+  id: number;
+  name: string;
+  indexer: string;
+  category?: string;
+  category_name?: string;
+  keyword?: string;
+  created_at: string;
+}
+
+export interface CreateSavedSearchRequest {
+  name: string;
+  indexer: string;
+  category?: string;
+  category_name?: string;
+  keyword?: string;
+}
+
+export async function fetchSavedSearches(): Promise<SavedSearch[]> {
+  return (await getJSON<SavedSearch[] | null>("/api/v1/saved-searches")) ?? [];
+}
+
+export async function createSavedSearch(req: CreateSavedSearchRequest): Promise<SavedSearch> {
+  const response = await request("/api/v1/saved-searches", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+  try {
+    return (await response.json()) as SavedSearch;
+  } catch {
+    throw new ApiError("Invalid response from server");
+  }
+}
+
+export async function deleteSavedSearch(id: number): Promise<void> {
+  await request(`/api/v1/saved-searches/${seg(String(id))}`, { method: "DELETE" });
+}
+
 export async function deleteDownload(downloadId: string): Promise<void> {
   await request(`/api/v1/download/${seg(downloadId)}`, { method: "DELETE" });
 }

@@ -1373,3 +1373,77 @@ func TestListAndDeleteSearches(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, do("DELETE", fmt.Sprintf("/searches/%d", s2.ID)).Code)
 }
+
+func TestSavedSearchesCRUD(t *testing.T) {
+	_, router, _, _ := testSetup(t)
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		var req *http.Request
+		if body != "" {
+			req = httptest.NewRequest(method, path, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+		} else {
+			req = httptest.NewRequest(method, path, nil)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	// Empty initially.
+	w := do("GET", "/saved-searches", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `[]`, w.Body.String())
+
+	// Validation errors.
+	assert.Equal(t, http.StatusBadRequest, do("POST", "/saved-searches", `{"name":"x"}`).Code)
+	assert.Equal(t, http.StatusBadRequest, do("POST", "/saved-searches", `{"indexer":"   "}`).Code)
+	assert.Equal(t, http.StatusNotFound, do("POST", "/saved-searches", `{"indexer":"unknown"}`).Code)
+
+	// Explicit name.
+	w = do("POST", "/saved-searches", `{"name":" 4K Movies ","indexer":"mock","category":"401","category_name":"Movies","keyword":" 2160p "}`)
+	require.Equal(t, http.StatusCreated, w.Code)
+	var first savedSearchResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &first))
+	assert.Equal(t, "4K Movies", first.Name)
+	assert.Equal(t, "mock", first.Indexer)
+	assert.Equal(t, "401", first.Category)
+	assert.Equal(t, "Movies", first.CategoryName)
+	assert.Equal(t, "2160p", first.Keyword)
+
+	// Default name from keyword -> category_name -> indexer.
+	w = do("POST", "/saved-searches", `{"indexer":"mock","keyword":"matrix"}`)
+	require.Equal(t, http.StatusCreated, w.Code)
+	var second savedSearchResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &second))
+	assert.Equal(t, "matrix", second.Name)
+
+	w = do("POST", "/saved-searches", `{"indexer":"mock","category":"402","category_name":"TV"}`)
+	require.Equal(t, http.StatusCreated, w.Code)
+	var third savedSearchResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &third))
+	assert.Equal(t, "TV", third.Name)
+
+	w = do("POST", "/saved-searches", `{"indexer":"mock","category_name":"ignored without category"}`)
+	require.Equal(t, http.StatusCreated, w.Code)
+	var fourth savedSearchResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &fourth))
+	assert.Equal(t, "mock", fourth.Name)
+	assert.Empty(t, fourth.CategoryName)
+
+	// Listed newest first.
+	w = do("GET", "/saved-searches", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	var listed []savedSearchResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &listed))
+	require.Len(t, listed, 4)
+	assert.Equal(t, []uint{fourth.ID, third.ID, second.ID, first.ID}, []uint{listed[0].ID, listed[1].ID, listed[2].ID, listed[3].ID})
+
+	// Delete error cases and success.
+	assert.Equal(t, http.StatusBadRequest, do("DELETE", "/saved-searches/abc", "").Code)
+	assert.Equal(t, http.StatusNotFound, do("DELETE", "/saved-searches/999", "").Code)
+
+	w = do("DELETE", fmt.Sprintf("/saved-searches/%d", second.ID), "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"status":"deleted"}`, w.Body.String())
+	assert.Equal(t, http.StatusNotFound, do("DELETE", fmt.Sprintf("/saved-searches/%d", second.ID), "").Code)
+}
