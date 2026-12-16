@@ -232,6 +232,7 @@ describe("search-view", () => {
     await settle(el);
 
     expect(saveBtn?.disabled).toBe(false);
+    expect(el.shadowRoot?.querySelectorAll("#save-search-dialog")).toHaveLength(1);
 
     const dialog = el.shadowRoot?.querySelector<HTMLDialogElement>("#save-search-dialog");
     expect(dialog).not.toBeNull();

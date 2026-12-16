@@ -445,7 +445,6 @@ export class SearchView extends LitElement {
           )}
         </div>
       </div>
-      ${this.renderSaveDialog()}
     `;
   }
 
