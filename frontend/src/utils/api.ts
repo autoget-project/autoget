@@ -655,10 +655,20 @@ export interface ResourceFile {
   size: number;
 }
 
+export interface Subtitle {
+  id: string;
+  name: string;
+  filename: string;
+  ext?: string;
+  size: number;
+  hits?: number;
+}
+
 export interface ResourceDetail extends Resource {
   mediainfo?: string;
   description?: string;
   files?: ResourceFile[];
+  subtitles?: Subtitle[];
 }
 
 export async function fetchResourceDetail(
@@ -666,6 +676,25 @@ export async function fetchResourceDetail(
   resourceId: string,
 ): Promise<ResourceDetail> {
   return getJSON<ResourceDetail>(`/api/v1/indexers/${seg(indexer)}/resources/${seg(resourceId)}`);
+}
+
+export async function downloadSubtitle(
+  indexer: string,
+  subtitleId: string,
+  filename?: string,
+): Promise<void> {
+  const response = await request(
+    `/api/v1/indexers/${seg(indexer)}/subtitles/${seg(subtitleId)}/download`,
+  );
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename || `subtitle-${subtitleId}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 export interface Pagination {

@@ -10,10 +10,12 @@ import {
 import { customElement, state, query } from "lit/decorators.js";
 
 import {
+  downloadSubtitle,
   errorMessage,
   fetchResourceDetail,
   type Resource,
   type ResourceDetail,
+  type Subtitle,
 } from "../utils/api";
 import { renderError } from "./error_alert";
 import { formatBytes } from "../utils/format";
@@ -145,6 +147,12 @@ export class ResourceDetailDialog extends LitElement {
   @state()
   private error: string | null = null;
 
+  @state()
+  private downloadingSubtitleIds = new Set<string>();
+
+  @state()
+  private subtitleErrors = new Map<string, string>();
+
   private requestSeq = 0;
   private mdRenderSeq = 0;
 
@@ -153,6 +161,8 @@ export class ResourceDetailDialog extends LitElement {
     this.indexerId = indexerId;
     this.resource = resource;
     this.detail = null;
+    this.downloadingSubtitleIds = new Set();
+    this.subtitleErrors = new Map();
     void this.load();
     if (!this.dialog.open) this.dialog.showModal();
   }
@@ -207,6 +217,89 @@ export class ResourceDetailDialog extends LitElement {
     const container = this.renderRoot.querySelector(".md-content");
     if (!container) return;
     container.replaceChildren(...tmp.childNodes);
+  }
+
+  private async handleSubtitleDownload(sub: Subtitle): Promise<void> {
+    if (this.downloadingSubtitleIds.has(sub.id)) return;
+    const seq = this.requestSeq;
+    const nextDownloading = new Set(this.downloadingSubtitleIds);
+    nextDownloading.add(sub.id);
+    this.downloadingSubtitleIds = nextDownloading;
+
+    if (this.subtitleErrors.has(sub.id)) {
+      const nextErrors = new Map(this.subtitleErrors);
+      nextErrors.delete(sub.id);
+      this.subtitleErrors = nextErrors;
+    }
+
+    try {
+      await downloadSubtitle(this.indexerId, sub.id, sub.filename || sub.name);
+    } catch (error) {
+      if (seq !== this.requestSeq) return;
+      console.error("Failed to download subtitle:", error);
+      const nextErrors = new Map(this.subtitleErrors);
+      nextErrors.set(sub.id, errorMessage(error));
+      this.subtitleErrors = nextErrors;
+    } finally {
+      if (seq === this.requestSeq) {
+        const afterDownloading = new Set(this.downloadingSubtitleIds);
+        afterDownloading.delete(sub.id);
+        this.downloadingSubtitleIds = afterDownloading;
+      }
+    }
+  }
+
+  private renderSubtitles(detail: ResourceDetail): TemplateResult | typeof nothing {
+    const subtitles = detail.subtitles ?? [];
+    if (subtitles.length === 0) return nothing;
+    return html`
+      <h4 class="font-medium mt-3 mb-1">Subtitles (${subtitles.length})</h4>
+      <div class="max-h-48 overflow-auto">
+        <table class="table table-xs">
+          <tbody>
+            ${subtitles.map((sub) => {
+              const isDownloading = this.downloadingSubtitleIds.has(sub.id);
+              const subError = this.subtitleErrors.get(sub.id);
+              return html`<tr>
+                <td class="break-all">${sub.filename || sub.name}</td>
+                <td class="whitespace-nowrap text-right">${formatBytes(sub.size)}</td>
+                <td class="whitespace-nowrap text-right">
+                  ${
+                    isDownloading
+                      ? html`<button
+                          class="btn btn-xs btn-info"
+                          disabled
+                          role="status"
+                          aria-live="polite"
+                        >
+                          <span
+                            class="loading loading-spinner loading-xs"
+                            aria-hidden="true"
+                          ></span>
+                          <span class="sr-only">Downloading...</span>
+                        </button>`
+                      : subError
+                        ? html`<button
+                            class="btn btn-xs btn-error"
+                            title=${subError}
+                            @click=${() => void this.handleSubtitleDownload(sub)}
+                          >
+                            Failed
+                          </button>`
+                        : html`<button
+                            class="btn btn-xs btn-info"
+                            @click=${() => void this.handleSubtitleDownload(sub)}
+                          >
+                            Download
+                          </button>`
+                  }
+                </td>
+              </tr>`;
+            })}
+          </tbody>
+        </table>
+      </div>
+    `;
   }
 
   private renderFiles(detail: ResourceDetail): TemplateResult | typeof nothing {
@@ -302,7 +395,8 @@ export class ResourceDetailDialog extends LitElement {
                     </div>`
                   : nothing
               }
-              ${this.renderFiles(detail)} ${this.renderText("Mediainfo", detail.mediainfo)}
+              ${this.renderSubtitles(detail)} ${this.renderFiles(detail)}
+              ${this.renderText("Mediainfo", detail.mediainfo)}
               ${this.renderDescription(detail.description)}
             `
           : nothing

@@ -1,6 +1,9 @@
 package indexers
 
 import (
+	"context"
+	"io"
+
 	"github.com/robfig/cron/v3"
 
 	"github.com/autoget-project/autoget/backend/internal/errors"
@@ -28,6 +31,13 @@ type IIndexer interface {
 
 	// DownloaderName
 	DownloaderName() string
+}
+
+// ISubtitleProvider is an optional interface implemented by indexers that
+// support listing and downloading subtitles for a resource.
+type ISubtitleProvider interface {
+	ListSubtitles(resourceID string) ([]Subtitle, *errors.HTTPStatusError)
+	DownloadSubtitle(ctx context.Context, subtitleID string) (*SubtitleDownload, *errors.HTTPStatusError)
 }
 
 type IndexerBasicInfo struct {
@@ -122,12 +132,29 @@ type File struct {
 	Size uint64 `json:"size"`
 }
 
+type Subtitle struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Filename string `json:"filename"`
+	Ext      string `json:"ext,omitempty"`
+	Size     uint64 `json:"size"`
+	Hits     uint32 `json:"hits,omitempty"`
+}
+
+type SubtitleDownload struct {
+	Filename      string
+	ContentType   string
+	ContentLength int64
+	Body          io.ReadCloser
+}
+
 type ResourceDetail struct {
 	ListResourceItem
 
 	Mediainfo   string                 `json:"mediainfo,omitempty"`
 	Description string                 `json:"description,omitempty"`
 	Files       []File                 `json:"files,omitempty"`
+	Subtitles   []Subtitle             `json:"subtitles,omitempty"`
 	Metadata    map[string]interface{} `json:"metadata,omitempty"`
 }
 

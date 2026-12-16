@@ -8,6 +8,7 @@ import {
   deleteDownload,
   deleteSavedSearch,
   downloadResource,
+  downloadSubtitle,
   errorMessage,
   fetchDownloaderItems,
   fetchDownloaders,
@@ -826,5 +827,44 @@ describe("saved searches API", () => {
     const [url, init] = mock.mock.calls[0];
     expect(url).toBe("/api/v1/saved-searches/42");
     expect(init?.method).toBe("DELETE");
+  });
+});
+
+describe("downloadSubtitle", () => {
+  it("fetches subtitle and triggers browser download", async () => {
+    const blob = new Blob(["1\n00:00:01,000 --> 00:00:02,000\nHi\n"]);
+    const mock = vi.fn<typeof fetch>().mockResolvedValue({
+      status: 200,
+      ok: true,
+      blob: async () => blob,
+    } as Response);
+    vi.stubGlobal("fetch", mock);
+
+    const createObjectURL = vi.fn<(obj: Blob | MediaSource) => string>(() => "blob:sub-url");
+    const revokeObjectURL = vi.fn<(url: string) => void>();
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    await downloadSubtitle("m-team", "71735", "movie.srt");
+
+    expect(mock).toHaveBeenCalledWith(
+      "/api/v1/indexers/m-team/subtitles/71735/download",
+      expect.any(Object),
+    );
+    expect(createObjectURL).toHaveBeenCalledWith(blob);
+    expect(clickSpy).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:sub-url");
+  });
+
+  it("throws ApiError on server error", async () => {
+    const mock = vi.fn<typeof fetch>().mockResolvedValue(res(404, { error: "subtitle not found" }));
+    vi.stubGlobal("fetch", mock);
+
+    await expect(downloadSubtitle("m-team", "999")).rejects.toMatchObject({
+      name: "ApiError",
+      status: 404,
+      message: "subtitle not found",
+    });
   });
 });

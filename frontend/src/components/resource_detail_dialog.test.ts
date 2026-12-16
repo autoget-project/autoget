@@ -6,6 +6,8 @@ import type { Resource, ResourceDetail } from "../utils/api";
 vi.mock("../utils/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/api")>()),
   fetchResourceDetail: vi.fn<(indexer: string, id: string) => Promise<ResourceDetail>>(),
+  downloadSubtitle:
+    vi.fn<(indexer: string, subtitleId: string, filename?: string) => Promise<void>>(),
 }));
 vi.mock("./download_button.js", () => ({}));
 
@@ -18,6 +20,7 @@ type Dlg = HTMLElement & {
 };
 
 const fetchDetail = vi.mocked(api.fetchResourceDetail);
+const dlSubtitle = vi.mocked(api.downloadSubtitle);
 
 function resource(over: Partial<Resource> = {}): Resource {
   return {
@@ -58,6 +61,7 @@ describe("resource-detail-dialog", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
     fetchDetail.mockReset();
+    dlSubtitle.mockReset();
     HTMLDialogElement.prototype.showModal = vi.fn<() => void>(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");
     });
@@ -167,5 +171,56 @@ describe("resource-detail-dialog", () => {
     const backdrop = dialog?.querySelector("form.modal-backdrop");
     expect(backdrop?.getAttribute("method")).toBe("dialog");
     expect(backdrop?.querySelector("button")).not.toBeNull();
+  });
+
+  it("renders subtitles and handles download, loading, and error/retry", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fetchDetail.mockResolvedValue({
+      ...resource(),
+      subtitles: [
+        {
+          id: "71735",
+          name: "Sub One",
+          filename: "movie.chs&eng.srt",
+          ext: "srt",
+          size: 2048,
+        },
+      ],
+    });
+    const el = await mount();
+    el.open("m-team", resource());
+    await settle(el);
+
+    expect(el.shadowRoot?.textContent).toContain("Subtitles (1)");
+    expect(el.shadowRoot?.textContent).toContain("movie.chs&eng.srt");
+    expect(el.shadowRoot?.textContent).toContain("2 KB");
+
+    let resolveDl!: () => void;
+    dlSubtitle.mockReturnValueOnce(new Promise((r) => (resolveDl = r)));
+
+    const btn = () => el.shadowRoot?.querySelector<HTMLButtonElement>("table button");
+    btn()?.click();
+    await el.updateComplete;
+
+    expect(dlSubtitle).toHaveBeenCalledWith("m-team", "71735", "movie.chs&eng.srt");
+    expect(btn()?.disabled).toBe(true);
+    expect(btn()?.querySelector(".loading-spinner")).not.toBeNull();
+
+    resolveDl();
+    await settle(el);
+    expect(btn()?.textContent?.trim()).toBe("Download");
+    expect(btn()?.disabled).toBe(false);
+
+    // Failure shows Failed button and allows retry.
+    dlSubtitle.mockRejectedValueOnce(new Error("subtitle not found"));
+    btn()?.click();
+    await settle(el);
+    expect(btn()?.textContent?.trim()).toBe("Failed");
+    expect(btn()?.getAttribute("title")).toBe("subtitle not found");
+
+    dlSubtitle.mockResolvedValueOnce(undefined);
+    btn()?.click();
+    await settle(el);
+    expect(btn()?.textContent?.trim()).toBe("Download");
   });
 });

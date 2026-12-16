@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -22,6 +23,7 @@ import (
 	"github.com/autoget-project/autoget/backend/indexers"
 	"github.com/autoget-project/autoget/backend/internal/config"
 	"github.com/autoget-project/autoget/backend/internal/db"
+	herrors "github.com/autoget-project/autoget/backend/internal/errors"
 	"github.com/autoget-project/autoget/backend/organizer"
 )
 
@@ -55,6 +57,7 @@ func (s *Service) SetupRouter(router *gin.RouterGroup) {
 	router.GET("/indexers/:indexer/resources", s.indexerListResources)
 	router.GET("/indexers/:indexer/resources/:resource", s.indexerResourceDetail)
 	router.POST("/indexers/:indexer/resources/:resource/download", s.indexerDownload)
+	router.GET("/indexers/:indexer/subtitles/:subtitle/download", s.indexerDownloadSubtitle)
 	router.POST("/indexers/:indexer/registerSearch", s.indexerRegisterSearch)
 	router.GET("/searches", s.listSearches)
 	router.DELETE("/searches/:id", s.deleteSearch)
@@ -146,13 +149,65 @@ func (s *Service) indexerResourceDetail(c *gin.Context) {
 	}
 
 	resourceID := c.Param("resource")
+
+	var (
+		subtitles []indexers.Subtitle
+		subErr    *herrors.HTTPStatusError
+		wg        sync.WaitGroup
+	)
+	if sp, ok := indexer.(indexers.ISubtitleProvider); ok {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			subtitles, subErr = sp.ListSubtitles(resourceID)
+		}()
+	}
+
 	detail, err := indexer.Detail(resourceID, true)
+	wg.Wait()
 	if err != nil {
 		respondIndexerError(c, err)
 		return
 	}
 
+	if subErr != nil {
+		log.Warn().Err(subErr).Str("indexer", indexerName).Str("resource", resourceID).Msg("failed to list subtitles")
+	} else if len(subtitles) > 0 {
+		detail.Subtitles = subtitles
+	}
+
 	c.JSON(200, detail)
+}
+
+const maxSubtitleSize = 50 << 20 // 50 MiB
+
+func (s *Service) indexerDownloadSubtitle(c *gin.Context) {
+	indexerName := c.Param("indexer")
+	indexer, ok := s.indexers[indexerName]
+	if !ok {
+		c.JSON(404, gin.H{"error": "Indexer not found"})
+		return
+	}
+
+	sp, ok := indexer.(indexers.ISubtitleProvider)
+	if !ok {
+		c.JSON(404, gin.H{"error": "Subtitles not supported by this indexer"})
+		return
+	}
+
+	dl, err := sp.DownloadSubtitle(c.Request.Context(), c.Param("subtitle"))
+	if err != nil {
+		respondIndexerError(c, err)
+		return
+	}
+	defer func() { _ = dl.Body.Close() }()
+
+	if cd := mime.FormatMediaType("attachment", map[string]string{"filename": dl.Filename}); cd != "" {
+		c.Header("Content-Disposition", cd)
+	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "private, no-store")
+	c.DataFromReader(http.StatusOK, dl.ContentLength, dl.ContentType, io.LimitReader(dl.Body, maxSubtitleSize), nil)
 }
 
 func (s *Service) indexerDownload(c *gin.Context) {

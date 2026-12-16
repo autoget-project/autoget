@@ -1,6 +1,8 @@
 package mteam
 
 import (
+	"context"
+	"io"
 	"os"
 	"testing"
 
@@ -192,4 +194,28 @@ func TestDownload(t *testing.T) {
 	info, er := mi.UnmarshalInfo()
 	require.NoError(t, er)
 	assert.True(t, *info.Private)
+}
+
+func TestSubtitles(t *testing.T) {
+	if apiKey == "" {
+		t.Skip("MTEAM_API_KEY not set")
+	}
+
+	m := NewMTeam(&Config{
+		APIKey: apiKey,
+	}, MTeamTypeNormal, "", nil, nil)
+	require.NotNil(t, m)
+
+	subs, err := m.ListSubtitles("1310068")
+	require.Nil(t, err)
+	require.NotEmpty(t, subs)
+
+	dl, err := m.DownloadSubtitle(context.Background(), subs[0].ID)
+	require.Nil(t, err)
+	defer func() { _ = dl.Body.Close() }()
+
+	assert.NotEmpty(t, dl.Filename)
+	data, readErr := io.ReadAll(dl.Body)
+	require.NoError(t, readErr)
+	assert.NotEmpty(t, data)
 }

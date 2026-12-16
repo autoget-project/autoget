@@ -2,8 +2,10 @@ package mteam
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -31,6 +33,8 @@ var (
 	detailFixture []byte
 	//go:embed test_data/files.json
 	filesFixture []byte
+	//go:embed test_data/subtitles.json
+	subtitlesFixture []byte
 )
 
 type fixtureServer struct {
@@ -73,6 +77,28 @@ func newFixtureServer(t *testing.T) *fixtureServer {
 	})
 	mux.HandleFunc("/api/torrent/files", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(filesFixture)
+	})
+	mux.HandleFunc("/api/subtitle/list", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(subtitlesFixture)
+	})
+	mux.HandleFunc("/api/subtitle/genlink", func(w http.ResponseWriter, r *http.Request) {
+		id := r.FormValue("id")
+		_ = json.NewEncoder(w).Encode(genDownloadLinkResponse{
+			Code:    "0",
+			Message: "SUCCESS",
+			Data:    url.QueryEscape("sid=" + id + "&t=1"),
+		})
+	})
+	mux.HandleFunc("/api/subtitle/dlV2", func(w http.ResponseWriter, r *http.Request) {
+		cred := r.URL.Query().Get("credential")
+		if cred == "sid=999999&t=1" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":"1","data":null,"message":"資源未找到"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream;charset=UTF-8")
+		w.Header().Set("Content-Disposition", `form-data; name="attachment"; filename="%5BMT%5DFixture%20Movie.chs%26eng.srt"`)
+		_, _ = w.Write([]byte("1\n00:00:01,000 --> 00:00:02,000\nHello\n"))
 	})
 	mux.HandleFunc("/api/torrent/genDlToken", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(genDownloadLinkResponse{Code: "0", Message: "SUCCESS", Data: fs.URL + "/dl"})
@@ -255,4 +281,44 @@ func TestRSSFixture(t *testing.T) {
 	assert.Contains(t, notifier.msgs[0], "m-team RSS")
 	assert.Contains(t, notifier.msgs[0], "Download started:\n- Match Search 1")
 	assert.Contains(t, notifier.msgs[0], "Download pending to start:\n- Match Search 1")
+}
+
+func TestSubtitlesFixture(t *testing.T) {
+	fs := newFixtureServer(t)
+	m := NewMTeam(&Config{BaseURL: fs.URL, APIKey: "k"}, MTeamTypeNormal, "", nil, nil)
+	require.NotNil(t, m)
+
+	subs, herr := m.ListSubtitles("100001")
+	require.Nil(t, herr)
+	require.Len(t, subs, 2)
+	assert.Equal(t, indexers.Subtitle{
+		ID:       "71735",
+		Name:     "Fixture Movie.chs&eng",
+		Filename: "Fixture Movie.chs&eng.srt",
+		Ext:      "srt",
+		Size:     104430,
+		Hits:     11,
+	}, subs[0])
+
+	_, herr = m.ListSubtitles("not-a-number")
+	require.NotNil(t, herr)
+	assert.Equal(t, http.StatusBadRequest, herr.Code)
+
+	dl, herr := m.DownloadSubtitle(context.Background(), "71735")
+	require.Nil(t, herr)
+	defer func() { _ = dl.Body.Close() }()
+	assert.Equal(t, "[MT]Fixture Movie.chs&eng.srt", dl.Filename)
+	assert.Equal(t, "application/octet-stream;charset=UTF-8", dl.ContentType)
+	body, err := io.ReadAll(dl.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "Hello")
+
+	_, herr = m.DownloadSubtitle(context.Background(), "bad")
+	require.NotNil(t, herr)
+	assert.Equal(t, http.StatusBadRequest, herr.Code)
+
+	_, herr = m.DownloadSubtitle(context.Background(), "999999")
+	require.NotNil(t, herr)
+	assert.Equal(t, http.StatusNotFound, herr.Code)
+	assert.Equal(t, "資源未找到", herr.Message)
 }

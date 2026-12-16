@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1446,4 +1447,109 @@ func TestSavedSearchesCRUD(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.JSONEq(t, `{"status":"deleted"}`, w.Body.String())
 	assert.Equal(t, http.StatusNotFound, do("DELETE", fmt.Sprintf("/saved-searches/%d", second.ID), "").Code)
+}
+
+type subtitleIndexerMock struct {
+	*indexerMock
+	mockSubtitles        []indexers.Subtitle
+	mockSubtitlesErr     *errors.HTTPStatusError
+	mockSubtitleDownload *indexers.SubtitleDownload
+	mockSubtitleDlErr    *errors.HTTPStatusError
+}
+
+func (s *subtitleIndexerMock) ListSubtitles(resourceID string) ([]indexers.Subtitle, *errors.HTTPStatusError) {
+	return s.mockSubtitles, s.mockSubtitlesErr
+}
+
+func (s *subtitleIndexerMock) DownloadSubtitle(ctx context.Context, subtitleID string) (*indexers.SubtitleDownload, *errors.HTTPStatusError) {
+	return s.mockSubtitleDownload, s.mockSubtitleDlErr
+}
+
+func TestResourceDetailWithSubtitles(t *testing.T) {
+	serv, router, m, _ := testSetup(t)
+	m.mockDetailResult = &indexers.ResourceDetail{
+		ListResourceItem: indexers.ListResourceItem{ID: "123", Title: "Movie"},
+	}
+	subMock := &subtitleIndexerMock{
+		indexerMock: m,
+		mockSubtitles: []indexers.Subtitle{
+			{ID: "71735", Name: "Sub 1", Filename: "sub1.srt", Size: 1024},
+		},
+	}
+	serv.indexers["submock"] = subMock
+
+	// Success: includes subtitles.
+	w := httptest.NewRecorder()
+	_ = router
+	r := gin.New()
+	serv.SetupRouter(r.Group("/api/v1"))
+
+	req, _ := http.NewRequest("GET", "/api/v1/indexers/submock/resources/123", nil)
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var got indexers.ResourceDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	require.Len(t, got.Subtitles, 1)
+	assert.Equal(t, "71735", got.Subtitles[0].ID)
+
+	// Best-effort: subtitle list failure still returns detail without subtitles.
+	m.mockDetailResult.Subtitles = nil
+	subMock.mockSubtitles = nil
+	subMock.mockSubtitlesErr = errors.NewHTTPStatusError(http.StatusBadGateway, "upstream")
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("GET", "/api/v1/indexers/submock/resources/123", nil)
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var gotNoSubs indexers.ResourceDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &gotNoSubs))
+	assert.Empty(t, gotNoSubs.Subtitles)
+}
+
+func TestDownloadSubtitle(t *testing.T) {
+	serv, _, m, _ := testSetup(t)
+	subMock := &subtitleIndexerMock{
+		indexerMock: m,
+	}
+	serv.indexers["submock"] = subMock
+
+	r := gin.New()
+	serv.SetupRouter(r.Group("/api/v1"))
+
+	// Unknown indexer -> 404.
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/api/v1/indexers/unknown/subtitles/1/download", nil)
+	r.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// Indexer without subtitle support -> 404.
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("GET", "/api/v1/indexers/mock/subtitles/1/download", nil)
+	r.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// Error propagation -> 404 from provider.
+	subMock.mockSubtitleDlErr = errors.NewHTTPStatusError(http.StatusNotFound, "subtitle not found")
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("GET", "/api/v1/indexers/submock/subtitles/999/download", nil)
+	r.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.JSONEq(t, `{"error":"subtitle not found"}`, w.Body.String())
+
+	// Success -> 200 attachment stream.
+	subMock.mockSubtitleDlErr = nil
+	content := "1\n00:00:01,000 --> 00:00:02,000\nHi\n"
+	subMock.mockSubtitleDownload = &indexers.SubtitleDownload{
+		Filename:      "movie.chs&eng.srt",
+		ContentType:   "application/octet-stream",
+		ContentLength: int64(len(content)),
+		Body:          io.NopCloser(strings.NewReader(content)),
+	}
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("GET", "/api/v1/indexers/submock/subtitles/71735/download", nil)
+	r.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Header().Get("Content-Disposition"), "attachment")
+	assert.Contains(t, w.Header().Get("Content-Disposition"), "movie.chs&eng.srt")
+	assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, content, w.Body.String())
 }
