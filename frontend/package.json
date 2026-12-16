@@ -33,7 +33,7 @@
     "@types/luxon": "^3.7.6",
     "@vitest/coverage-v8": "5.1.2",
     "jsdom": "^31.2.0",
-    "oxfmt": "^0.78.0",
+    "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.2",
