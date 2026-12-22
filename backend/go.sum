@@ -10,8 +10,8 @@ github.com/anacrolix/missinggo/v2 v2.13.0 h1:GjXb/MlTZuEO+vIk/Lltckh+P4MlHbnqkBd
 github.com/anacrolix/missinggo/v2 v2.13.0/go.mod h1:OySvjvTuLZvy1mpf+8OQsoT45r1CPn+TLwbgjDsBIJ8=
 github.com/anacrolix/multiless v0.5.0 h1:L/mOkMYW2OIOEdTLurvUE4SdTiUqG+kC93Q1M//Iun4=
 github.com/anacrolix/multiless v0.5.0/go.mod h1:ZlIrPeWchipwq3CxFtCKRWvcnDa0PjB/+tT3nWzmPdA=
-github.com/anacrolix/torrent v1.66.1 h1:Gt/OHsCpbAGiU4x6AD8fesd5tKOkK7yYxMQMSdAkbmY=
-github.com/anacrolix/torrent v1.66.1/go.mod h1:CdCo+nMXysDa+/RPW9jcT5ZFOljKp94T6DZcYHc5OPw=
+github.com/anacrolix/torrent v1.66.2 h1:kBTHyb/XAU6V6Irdr3SD1Xul4j1p4cOsjYXTmqBotWg=
+github.com/anacrolix/torrent v1.66.2/go.mod h1:CdCo+nMXysDa+/RPW9jcT5ZFOljKp94T6DZcYHc5OPw=
 github.com/andybalholm/cascadia v1.3.5 h1:RLjq12WJy58dN6eCIQrz0bAGZkztHWsEPFxP53Y7Ms8=
 github.com/andybalholm/cascadia v1.3.5/go.mod h1:BLRmbRjpEtNKieZOCCvYj4RqN+KRA41GBe/5O+G93kM=
 github.com/bradfitz/iter v0.0.0-20191230175014-e8f45d346db8 h1:GKTyiRCL6zVf5wWaqKnf+7Qs6GbEPfd4iMOitWzXJx8=
@@ -53,8 +53,8 @@ github.com/go-playground/validator/v10 v10.30.6 h1:E+mymlPNRzAMNz1FShrRvLeGWcprF
 github.com/go-playground/validator/v10 v10.30.6/go.mod h1:jPLL8SKCXGe/g87QmEyNw3NO28nmGt5GCnZnufm7rj4=
 github.com/go-quicktest/qt v1.102.0 h1:HSQxCeh5YZH3EL3W39ixjtyaEhcWSXQHtHnMBzSs474=
 github.com/go-quicktest/qt v1.102.0/go.mod h1:p4lGIVX+8Wa6ZPNDvqcxq36XpUDLh42FLetFU7odllI=
-github.com/go-telegram/bot v1.31.1 h1:+RO3TnxYgJ8f7cuxyw3FCRH2eI9BBSvxrJrKdE9P1Qk=
-github.com/go-telegram/bot v1.31.1/go.mod h1:i2TRs7fXWIeaceF3z7KzsMt/he0TwkVC680mvdTFYeM=
+github.com/go-telegram/bot v1.32.0 h1:3kpClStE+MlLy40rsSKT6HvPkpiprjPLYCeN38qDp9Q=
+github.com/go-telegram/bot v1.32.0/go.mod h1:i2TRs7fXWIeaceF3z7KzsMt/he0TwkVC680mvdTFYeM=
 github.com/goccy/go-json v0.12.0 h1:pD+oWouAiz4yruwXIt/iT+lOMeyhr1aTtxzaMP/RgVI=
 github.com/goccy/go-json v0.12.0/go.mod h1:3NdmfEkZlB7YI5UFw/qdFKq8XN1aiWR0YyRPWZNQltY=
 github.com/goccy/go-yaml v1.19.2 h1:PmFC1S6h8ljIz6gMRBopkjP1TVT7xuwrButHID66PoM=
