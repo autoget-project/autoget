@@ -22,21 +22,21 @@
     "dompurify": "^3.5.1",
     "lit": "^3.3.3",
     "luxon": "^3.7.2",
-    "marked": "^18.4.1",
+    "marked": "^18.4.2",
     "tailwindcss": "^4.3.5",
     "urlpattern-polyfill": "^10.1.0"
   },
   "devDependencies": {
     "@catppuccin/daisyui": "^2.1.1",
-    "@iconify/json": "^2.2.568",
+    "@iconify/json": "^2.2.572",
     "@iconify/tailwind4": "^1.2.3",
     "@types/luxon": "^3.7.6",
     "@vitest/coverage-v8": "5.1.2",
-    "jsdom": "^31.2.0",
-    "oxfmt": "^0.78.0",
-    "oxlint": "^1.97.0",
-    "typescript": "~7.0.2",
-    "vite": "^8.4.2",
+    "jsdom": "^31.3.0",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "engines": {
