@@ -4,13 +4,13 @@ go 1.27.1
 
 require (
 	github.com/PuerkitoBio/goquery v1.14.0
-	github.com/anacrolix/torrent v1.66.1
+	github.com/anacrolix/torrent v1.66.2
 	github.com/autoget-project/autoget/organizer v0.0.0
 	github.com/autoget-project/autoget/protocol v0.0.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/glebarez/sqlite v1.11.0
-	github.com/go-telegram/bot v1.31.1
+	github.com/go-telegram/bot v1.32.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/google/go-cmp v0.7.0
 	github.com/hekmon/cunits/v2 v2.1.1
