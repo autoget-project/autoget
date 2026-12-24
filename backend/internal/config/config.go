@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/goccy/go-yaml"
 
@@ -47,6 +48,9 @@ func ReadConfig(path string) (*Config, error) {
 	if err := yaml.Unmarshal(b, config); err != nil {
 		return nil, err
 	}
+	if err := config.applyEnvOverrides(); err != nil {
+		return nil, err
+	}
 
 	if config.Port == "" {
 		config.Port = "8080"
@@ -67,6 +71,73 @@ func ReadConfig(path string) (*Config, error) {
 	}
 
 	return config, nil
+}
+
+// resolveSecretEnv reads a secret from env var name, falling back to name+"_FILE".
+// The direct env var takes precedence over *_FILE. If the direct env var is
+// empty and *_FILE is set (after trimming), the file content is read and
+// trimmed; unreadable or empty files return an error.
+func resolveSecretEnv(name string) (string, error) {
+	if v := os.Getenv(name); v != "" {
+		return v, nil
+	}
+	fileEnv := name + "_FILE"
+	path := strings.TrimSpace(os.Getenv(fileEnv))
+	if path == "" {
+		return "", nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("failed to read %s (%s): %w", fileEnv, path, err)
+	}
+	val := strings.TrimSpace(string(data))
+	if val == "" {
+		return "", fmt.Errorf("%s (%s) is empty", fileEnv, path)
+	}
+	return val, nil
+}
+
+func (c *Config) applyEnvOverrides() error {
+	pgDSN, err := resolveSecretEnv("PG_DSN")
+	if err != nil {
+		return err
+	}
+	if pgDSN != "" {
+		c.PgDSN = pgDSN
+	}
+
+	if c.Auth != nil && !c.Auth.Disabled {
+		clientSecret, err := resolveSecretEnv("AUTH_CLIENT_SECRET")
+		if err != nil {
+			return err
+		}
+		if clientSecret != "" {
+			c.Auth.ClientSecret = clientSecret
+		}
+	}
+
+	telegramToken, err := resolveSecretEnv("TELEGRAM_TOKEN")
+	if err != nil {
+		return err
+	}
+	if telegramToken != "" {
+		if c.Telegram == nil {
+			c.Telegram = &telegram.Config{}
+		}
+		c.Telegram.Token = telegramToken
+	}
+
+	if c.MTeam != nil {
+		mteamAPIKey, err := resolveSecretEnv("MTEAM_API_KEY")
+		if err != nil {
+			return err
+		}
+		if mteamAPIKey != "" {
+			c.MTeam.APIKey = mteamAPIKey
+		}
+	}
+
+	return nil
 }
 
 func (c *Config) validate() error {

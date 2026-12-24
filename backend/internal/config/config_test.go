@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	dlconfig "github.com/autoget-project/autoget/backend/downloaders/config"
 	"github.com/autoget-project/autoget/backend/indexers/mteam"
@@ -526,6 +527,159 @@ telegram:
 			cfg, err := ReadConfig(path)
 			assert.NoError(t, err)
 			assert.Equal(t, tc.want, cfg.DeletedRetentionDays)
+		})
+	}
+}
+
+func TestReadConfig_SecretEnvOverrides(t *testing.T) {
+	// Not parallel: mutates the process environment via t.Setenv.
+	writeSecret := func(t *testing.T, name, content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+
+	baseYAML := `
+organizer_service: "http://organizer:8080"
+auth:
+  issuer: "https://issuer.example.com"
+  client_id: "autoget"
+  redirect_base_url: "https://autoget.example.com"
+telegram:
+  chat_id: "123456"
+mteam:
+  base_url: "http://mteam.example.com"
+  downloader: "transmission"
+downloaders:
+  transmission:
+    transmission:
+      url: "http://localhost:9091"
+      torrents_dir: "/tmp/torrents"
+      download_dir: "/tmp/downloads"
+      finished_dir: "/tmp/finished"
+`
+
+	writeConfig := func(t *testing.T, content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+
+	secrets := []struct {
+		envVar string
+		get    func(*Config) string
+	}{
+		{"PG_DSN", func(c *Config) string { return c.PgDSN }},
+		{"AUTH_CLIENT_SECRET", func(c *Config) string { return c.Auth.ClientSecret }},
+		{"TELEGRAM_TOKEN", func(c *Config) string { return c.Telegram.Token }},
+		{"MTEAM_API_KEY", func(c *Config) string { return c.MTeam.APIKey }},
+	}
+
+	clearSecretEnvs := func(t *testing.T) {
+		t.Helper()
+		for _, s := range secrets {
+			t.Setenv(s.envVar, "")
+			t.Setenv(s.envVar+"_FILE", "")
+		}
+	}
+
+	t.Run("loads and trims all secret files", func(t *testing.T) {
+		clearSecretEnvs(t)
+		for _, s := range secrets {
+			path := writeSecret(t, s.envVar, "  secret-"+s.envVar+"\r\n")
+			t.Setenv(s.envVar+"_FILE", "  "+path+"  ")
+		}
+
+		cfg, err := ReadConfig(writeConfig(t, baseYAML))
+		require.NoError(t, err)
+		for _, s := range secrets {
+			assert.Equal(t, "secret-"+s.envVar, s.get(cfg), s.envVar)
+		}
+	})
+
+	t.Run("direct env takes precedence over *_FILE", func(t *testing.T) {
+		clearSecretEnvs(t)
+		for _, s := range secrets {
+			t.Setenv(s.envVar, "direct-"+s.envVar)
+			t.Setenv(s.envVar+"_FILE", filepath.Join(t.TempDir(), "nonexistent"))
+		}
+
+		cfg, err := ReadConfig(writeConfig(t, baseYAML))
+		require.NoError(t, err)
+		for _, s := range secrets {
+			assert.Equal(t, "direct-"+s.envVar, s.get(cfg), s.envVar)
+		}
+	})
+
+	t.Run("allocates telegram config when omitted in yaml", func(t *testing.T) {
+		clearSecretEnvs(t)
+		cfgPath := writeConfig(t, `
+pg_dsn: "dsn"
+organizer_service: "http://organizer:8080"
+auth:
+  disabled: true
+`)
+		tokenPath := writeSecret(t, "TELEGRAM_TOKEN", "  tg-token-from-file\n")
+		t.Setenv("TELEGRAM_TOKEN_FILE", tokenPath)
+
+		// Validation still fails because chat_id is missing, but applyEnvOverrides
+		// must succeed and not panic on nil c.Telegram.
+		cfg := &Config{
+			PgDSN:            "dsn",
+			OrganizerService: "http://organizer:8080",
+			Auth:             &auth.Config{Disabled: true},
+		}
+		require.NoError(t, cfg.applyEnvOverrides())
+		require.NotNil(t, cfg.Telegram)
+		assert.Equal(t, "tg-token-from-file", cfg.Telegram.Token)
+
+		_, err := ReadConfig(cfgPath)
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "telegram chat ID is required")
+	})
+
+	t.Run("skips AUTH_CLIENT_SECRET when auth is disabled and MTEAM_API_KEY when mteam is nil", func(t *testing.T) {
+		clearSecretEnvs(t)
+		t.Setenv("AUTH_CLIENT_SECRET_FILE", filepath.Join(t.TempDir(), "missing-auth"))
+		t.Setenv("MTEAM_API_KEY_FILE", filepath.Join(t.TempDir(), "missing-mteam"))
+
+		cfgPath := writeConfig(t, `
+pg_dsn: "dsn"
+organizer_service: "http://organizer:8080"
+auth:
+  disabled: true
+telegram:
+  token: "tg-token"
+  chat_id: "123456"
+`)
+		cfg, err := ReadConfig(cfgPath)
+		require.NoError(t, err)
+		assert.True(t, cfg.Auth.Disabled)
+		assert.Nil(t, cfg.MTeam)
+	})
+
+	for _, s := range secrets {
+		t.Run("missing file returns error for "+s.envVar, func(t *testing.T) {
+			clearSecretEnvs(t)
+			missing := filepath.Join(t.TempDir(), "missing")
+			t.Setenv(s.envVar+"_FILE", missing)
+
+			_, err := ReadConfig(writeConfig(t, baseYAML))
+			require.Error(t, err)
+			assert.ErrorContains(t, err, s.envVar+"_FILE")
+		})
+
+		t.Run("empty file returns error for "+s.envVar, func(t *testing.T) {
+			clearSecretEnvs(t)
+			empty := writeSecret(t, "empty", "  \n\t  ")
+			t.Setenv(s.envVar+"_FILE", empty)
+
+			_, err := ReadConfig(writeConfig(t, baseYAML))
+			require.Error(t, err)
+			assert.ErrorContains(t, err, s.envVar+"_FILE")
+			assert.ErrorContains(t, err, "empty")
 		})
 	}
 }
