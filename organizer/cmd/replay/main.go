@@ -34,7 +34,11 @@ func main() {
 	lastFlag := flag.Bool("last", false, "Replay offline diagnostics for the most recent trace in local trace file")
 	flag.Parse()
 
-	cfg := config.LoadConfig()
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
+		os.Exit(1)
+	}
 	traceFilePath := cfg.Telemetry.FilePath
 	if traceFilePath == "" {
 		traceFilePath = ".local/traces.jsonl"

@@ -43,7 +43,11 @@ type Config struct {
 }
 
 // LoadConfig reads configuration from environment variables.
-func LoadConfig() *Config {
+// Secret variables (TMDB_API_KEY, METATUBE_API_KEY, XAI_API_KEY,
+// GEMINI_API_KEY, TPDB_API_TOKEN) also support a matching *_FILE variable.
+// When the direct env var is empty and *_FILE is set, the file is read and
+// trimmed; unreadable or empty secret files return an error.
+func LoadConfig() (*Config, error) {
 	tmdbLanguage := os.Getenv("TMDB_RESPONSE_LANGUAGE")
 	if tmdbLanguage == "" {
 		tmdbLanguage = "zh-CN"
@@ -71,24 +75,69 @@ func LoadConfig() *Config {
 		}
 	}
 
+	tmdbAPIKey, err := resolveSecretEnv("TMDB_API_KEY")
+	if err != nil {
+		return nil, err
+	}
+	metaTubeAPIKey, err := resolveSecretEnv("METATUBE_API_KEY")
+	if err != nil {
+		return nil, err
+	}
+	xaiAPIKey, err := resolveSecretEnv("XAI_API_KEY")
+	if err != nil {
+		return nil, err
+	}
+	geminiAPIKey, err := resolveSecretEnv("GEMINI_API_KEY")
+	if err != nil {
+		return nil, err
+	}
+	tpdbAPIToken, err := resolveSecretEnv("TPDB_API_TOKEN")
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		DownloadCompletedDir: downloadCompletedDir,
 		TargetDir:            os.Getenv("TARGET_DIR"),
 		JavActorFile:         os.Getenv("JAV_ACTOR_FILE"),
 		FlareSolverrURL:      os.Getenv("FLARESOLVERR_URL"),
-		TMDBAPIKey:           os.Getenv("TMDB_API_KEY"),
+		TMDBAPIKey:           tmdbAPIKey,
 		TMDBLanguage:         tmdbLanguage,
 		MetaTubeAPIURL:       os.Getenv("METATUBE_API_URL"),
-		MetaTubeAPIKey:       os.Getenv("METATUBE_API_KEY"),
+		MetaTubeAPIKey:       metaTubeAPIKey,
 		Model:                os.Getenv("MODEL"),
-		XaiAPIKey:            os.Getenv("XAI_API_KEY"),
-		GeminiAPIKey:         os.Getenv("GEMINI_API_KEY"),
-		TPDBAPIToken:         os.Getenv("TPDB_API_TOKEN"),
+		XaiAPIKey:            xaiAPIKey,
+		GeminiAPIKey:         geminiAPIKey,
+		TPDBAPIToken:         tpdbAPIToken,
 		UploadTempDir:        uploadTempDir,
 		UploadExpireHours:    uploadExpireHours,
 		UploadReserveBytes:   uploadReserveBytes,
 		Telemetry:            telemetry.LoadTelemetryConfig(),
+	}, nil
+}
+
+// resolveSecretEnv reads a secret from env var name, falling back to name+"_FILE".
+// The direct env var takes precedence over *_FILE. If the direct env var is
+// empty and *_FILE is set (after trimming), the file content is read and
+// trimmed; unreadable or empty files return an error.
+func resolveSecretEnv(name string) (string, error) {
+	if v := os.Getenv(name); v != "" {
+		return v, nil
 	}
+	fileEnv := name + "_FILE"
+	path := strings.TrimSpace(os.Getenv(fileEnv))
+	if path == "" {
+		return "", nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("failed to read %s (%s): %w", fileEnv, path, err)
+	}
+	val := strings.TrimSpace(string(data))
+	if val == "" {
+		return "", fmt.Errorf("%s (%s) is empty", fileEnv, path)
+	}
+	return val, nil
 }
 
 // StartupCheck performs comprehensive environment, provider, and directory checks.

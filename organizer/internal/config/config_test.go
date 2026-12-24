@@ -32,7 +32,8 @@ func TestLoadConfigDefaults(t *testing.T) {
 	t.Setenv("METATUBE_API_KEY", "metatube-key")
 	t.Setenv("TPDB_API_TOKEN", "tpdb-key")
 
-	cfg := LoadConfig()
+	cfg, err := LoadConfig()
+	require.NoError(t, err)
 
 	assert.Equal(t, "/downloads", cfg.DownloadCompletedDir)
 	assert.Equal(t, "tmdb-key", cfg.TMDBAPIKey)
@@ -52,6 +53,83 @@ func TestLoadConfigDefaults(t *testing.T) {
 	assert.Equal(t, "none", cfg.Telemetry.Exporter)
 	assert.Equal(t, ".local/traces.jsonl", cfg.Telemetry.FilePath)
 	assert.Equal(t, 1.0, cfg.Telemetry.SampleRatio)
+}
+
+func TestLoadConfigSecretFiles(t *testing.T) {
+	// Not parallel: mutates the process environment via t.Setenv.
+	writeSecret := func(t *testing.T, name, content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+
+	secrets := []struct {
+		envVar string
+		get    func(*Config) string
+	}{
+		{"TMDB_API_KEY", func(c *Config) string { return c.TMDBAPIKey }},
+		{"METATUBE_API_KEY", func(c *Config) string { return c.MetaTubeAPIKey }},
+		{"XAI_API_KEY", func(c *Config) string { return c.XaiAPIKey }},
+		{"GEMINI_API_KEY", func(c *Config) string { return c.GeminiAPIKey }},
+		{"TPDB_API_TOKEN", func(c *Config) string { return c.TPDBAPIToken }},
+	}
+
+	t.Run("loads and trims all secret files", func(t *testing.T) {
+		for _, s := range secrets {
+			t.Setenv(s.envVar, "")
+			path := writeSecret(t, s.envVar, "  secret-"+s.envVar+"\r\n")
+			t.Setenv(s.envVar+"_FILE", "  "+path+"  ")
+		}
+
+		cfg, err := LoadConfig()
+		require.NoError(t, err)
+		for _, s := range secrets {
+			assert.Equal(t, "secret-"+s.envVar, s.get(cfg), s.envVar)
+		}
+	})
+
+	t.Run("direct env takes precedence over *_FILE", func(t *testing.T) {
+		for _, s := range secrets {
+			t.Setenv(s.envVar, "direct-"+s.envVar)
+			t.Setenv(s.envVar+"_FILE", filepath.Join(t.TempDir(), "nonexistent"))
+		}
+
+		cfg, err := LoadConfig()
+		require.NoError(t, err)
+		for _, s := range secrets {
+			assert.Equal(t, "direct-"+s.envVar, s.get(cfg), s.envVar)
+		}
+	})
+
+	for _, s := range secrets {
+		t.Run("missing file returns error for "+s.envVar, func(t *testing.T) {
+			for _, other := range secrets {
+				t.Setenv(other.envVar, "")
+				t.Setenv(other.envVar+"_FILE", "")
+			}
+			missing := filepath.Join(t.TempDir(), "missing")
+			t.Setenv(s.envVar+"_FILE", missing)
+
+			_, err := LoadConfig()
+			require.Error(t, err)
+			assert.ErrorContains(t, err, s.envVar+"_FILE")
+		})
+
+		t.Run("empty file returns error for "+s.envVar, func(t *testing.T) {
+			for _, other := range secrets {
+				t.Setenv(other.envVar, "")
+				t.Setenv(other.envVar+"_FILE", "")
+			}
+			empty := writeSecret(t, "empty", "  \n\t  ")
+			t.Setenv(s.envVar+"_FILE", empty)
+
+			_, err := LoadConfig()
+			require.Error(t, err)
+			assert.ErrorContains(t, err, s.envVar+"_FILE")
+			assert.ErrorContains(t, err, "empty")
+		})
+	}
 }
 
 func TestResolveProvider(t *testing.T) {

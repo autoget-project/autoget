@@ -34,7 +34,10 @@ const defaultPort = "8000"
 var version = "dev"
 
 func main() {
-	cfg := config.LoadConfig()
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		log.Fatalf("config load failed: %v", err)
+	}
 	if err := config.StartupCheck(cfg); err != nil {
 		log.Fatalf("startup check failed: %v", err)
 	}
