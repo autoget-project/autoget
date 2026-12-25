@@ -4,16 +4,22 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -899,4 +905,151 @@ func TestMiddlewareImageCookie(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: imageCookieName, Value: "garbage"})
 	router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestDiscoveryRefreshOnSigningAlgorithmRotation(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	ecKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	require.NoError(t, err)
+
+	rsaJWK := map[string]any{
+		"kty": "RSA",
+		"kid": "rsa-1",
+		"use": "sig",
+		"alg": "RS256",
+		"n":   base64.RawURLEncoding.EncodeToString(rsaKey.N.Bytes()),
+		"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(rsaKey.E)).Bytes()),
+	}
+	ecX := make([]byte, 48)
+	ecY := make([]byte, 48)
+	ecKey.X.FillBytes(ecX)
+	ecKey.Y.FillBytes(ecY)
+	ecJWK := map[string]any{
+		"kty": "EC",
+		"crv": "P-384",
+		"kid": "ec-1",
+		"use": "sig",
+		"alg": "ES384",
+		"x":   base64.RawURLEncoding.EncodeToString(ecX),
+		"y":   base64.RawURLEncoding.EncodeToString(ecY),
+	}
+
+	var mu sync.Mutex
+	rotated := false
+	var discoveryCount atomic.Int32
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		isRotated := rotated
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			discoveryCount.Add(1)
+			doc := map[string]any{
+				"issuer":                 srvURL,
+				"authorization_endpoint": srvURL + "/authorize",
+				"token_endpoint":         srvURL + "/token",
+				"jwks_uri":               srvURL + "/jwks",
+			}
+			if isRotated {
+				doc["id_token_signing_alg_values_supported"] = []string{"ES384", "RS256"}
+			}
+			_ = json.NewEncoder(w).Encode(doc)
+		case "/jwks":
+			keys := []map[string]any{rsaJWK}
+			if isRotated {
+				keys = append(keys, ecJWK)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	srvURL = srv.URL
+
+	signRS256 := func(issuer string) string {
+		now := time.Now()
+		hdr, _ := json.Marshal(map[string]string{"alg": "RS256", "kid": "rsa-1", "typ": "JWT"})
+		payload, _ := json.Marshal(map[string]any{
+			"iss": issuer,
+			"aud": "test-client",
+			"sub": "user1",
+			"iat": now.Unix(),
+			"exp": now.Add(time.Hour).Unix(),
+		})
+		signingInput := base64.RawURLEncoding.EncodeToString(hdr) + "." + base64.RawURLEncoding.EncodeToString(payload)
+		hashed := sha256.Sum256([]byte(signingInput))
+		sig, err := rsa.SignPKCS1v15(rand.Reader, rsaKey, crypto.SHA256, hashed[:])
+		require.NoError(t, err)
+		return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+
+	signES384 := func(issuer string) string {
+		now := time.Now()
+		hdr, _ := json.Marshal(map[string]string{"alg": "ES384", "kid": "ec-1", "typ": "JWT"})
+		payload, _ := json.Marshal(map[string]any{
+			"iss": issuer,
+			"aud": "test-client",
+			"sub": "user1",
+			"iat": now.Unix(),
+			"exp": now.Add(time.Hour).Unix(),
+		})
+		signingInput := base64.RawURLEncoding.EncodeToString(hdr) + "." + base64.RawURLEncoding.EncodeToString(payload)
+		hashed := sha512.Sum384([]byte(signingInput))
+		rVal, sVal, err := ecdsa.Sign(rand.Reader, ecKey, hashed[:])
+		require.NoError(t, err)
+		sig := make([]byte, 96)
+		rVal.FillBytes(sig[:48])
+		sVal.FillBytes(sig[48:])
+		return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+
+	s, err := New(context.Background(), &Config{
+		Issuer:          srvURL,
+		ClientID:        "test-client",
+		ClientSecret:    "test-secret",
+		RedirectBaseURL: "https://app.example.com",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	assert.Equal(t, int32(1), discoveryCount.Load())
+
+	// Initial RS256 token verifies cleanly.
+	status, err := s.verifyAccessToken(context.Background(), signRS256(srvURL))
+	require.NoError(t, err)
+	assert.Equal(t, tokenValid, status)
+
+	// Rotate provider to support ES384 + RS256 and expose both keys.
+	mu.Lock()
+	rotated = true
+	mu.Unlock()
+
+	// Backdate providerAt past discoveryMinRefreshInterval so reactive refresh triggers.
+	s.providerMu.Lock()
+	s.providerAt = time.Now().Add(-discoveryMinRefreshInterval - time.Second)
+	s.providerMu.Unlock()
+
+	// ES384 token triggers discovery refresh and verifies automatically.
+	status, err = s.verifyAccessToken(context.Background(), signES384(srvURL))
+	require.NoError(t, err)
+	assert.Equal(t, tokenValid, status)
+	assert.Equal(t, int32(2), discoveryCount.Load())
+
+	// RS256 token continues to verify after rotation.
+	status, err = s.verifyAccessToken(context.Background(), signRS256(srvURL))
+	require.NoError(t, err)
+	assert.Equal(t, tokenValid, status)
+	assert.Equal(t, int32(2), discoveryCount.Load())
+
+	// Throttling: a bogus token within discoveryMinRefreshInterval does not
+	// trigger another discovery request.
+	status, err = s.verifyAccessToken(context.Background(), "not-a-valid-jwt")
+	require.NoError(t, err)
+	assert.Equal(t, tokenInvalid, status)
+	assert.Equal(t, int32(2), discoveryCount.Load())
 }

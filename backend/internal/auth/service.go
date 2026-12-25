@@ -30,6 +30,13 @@ const (
 	// memory: one state could otherwise carry a redirect as large as the
 	// request URL allows (up to the 1 MB default header limit).
 	maxRedirectLength = 2048
+	// discoveryTTL bounds how long a cached OIDC discovery document is reused
+	// before it is refreshed proactively.
+	discoveryTTL = 1 * time.Hour
+	// discoveryMinRefreshInterval throttles reactive discovery refreshes when
+	// token verification fails, so invalid tokens cannot trigger a flood of
+	// discovery requests.
+	discoveryMinRefreshInterval = 30 * time.Second
 	// discoveryRetryInterval throttles retries while the provider is down, so
 	// an outage does not turn every request into a discovery call.
 	discoveryRetryInterval = 30 * time.Second
@@ -56,6 +63,7 @@ type Service struct {
 	// provider is temporarily unreachable.
 	providerMu    sync.Mutex
 	provider      *provider
+	providerAt    time.Time
 	providerErr   error
 	providerErrAt time.Time
 
@@ -112,18 +120,38 @@ func New(ctx context.Context, cfg *Config) (*Service, error) {
 	return s, nil
 }
 
-// ensureProvider discovers the OIDC provider once and caches the result.
+// ensureProvider discovers the OIDC provider once and caches the result until
+// discoveryTTL elapses.
 func (s *Service) ensureProvider(ctx context.Context) (*provider, error) {
 	s.providerMu.Lock()
 	defer s.providerMu.Unlock()
 
-	if s.provider != nil {
+	if s.provider != nil && (s.providerAt.IsZero() || time.Since(s.providerAt) < discoveryTTL) {
 		return s.provider, nil
 	}
 	if s.providerErr != nil && time.Since(s.providerErrAt) < discoveryRetryInterval {
+		if s.provider != nil {
+			return s.provider, nil
+		}
 		return nil, s.providerErr
 	}
 
+	p, err := s.discoverProviderLocked(ctx)
+	if err != nil {
+		if s.provider != nil {
+			log.Warn().Err(err).Str("issuer", s.cfg.Issuer).
+				Msg("OIDC discovery refresh failed; continuing with cached provider")
+			return s.provider, nil
+		}
+		return nil, err
+	}
+	return p, nil
+}
+
+// discoverProviderLocked fetches the OIDC discovery document and updates the
+// cached provider. The caller must hold providerMu. On error any existing
+// s.provider is preserved so transient outages do not knock out verification.
+func (s *Service) discoverProviderLocked(ctx context.Context) (*provider, error) {
 	discoveryCtx := oidc.ClientContext(ctx, s.httpClient)
 	p, err := oidc.NewProvider(discoveryCtx, s.cfg.Issuer)
 	if err != nil {
@@ -146,8 +174,37 @@ func (s *Service) ensureProvider(ctx context.Context) (*provider, error) {
 		// "OIDC provider requirements").
 		verifier: p.Verifier(&oidc.Config{ClientID: s.cfg.ClientID}),
 	}
+	s.providerAt = time.Now()
 	s.providerErr = nil
 	return s.provider, nil
+}
+
+// refreshProvider re-runs OIDC discovery when verification fails with a
+// non-expiry error (for example after the issuer rotates signing algorithms).
+// It returns (provider, true) if a newer provider is available, or (prev, false)
+// when refresh is skipped (injected test provider, throttled) or fails.
+func (s *Service) refreshProvider(ctx context.Context, prev *provider) (*provider, bool) {
+	s.providerMu.Lock()
+	defer s.providerMu.Unlock()
+
+	if s.provider != nil && s.provider != prev {
+		return s.provider, true
+	}
+	if s.cfg == nil || s.cfg.Issuer == "" || s.providerAt.IsZero() {
+		return prev, false
+	}
+	if time.Since(s.providerAt) < discoveryMinRefreshInterval ||
+		(s.providerErr != nil && time.Since(s.providerErrAt) < discoveryRetryInterval) {
+		return prev, false
+	}
+
+	p, err := s.discoverProviderLocked(ctx)
+	if err != nil {
+		log.Warn().Err(err).Str("issuer", s.cfg.Issuer).
+			Msg("OIDC discovery refresh failed")
+		return prev, false
+	}
+	return p, true
 }
 
 // SetupRouter registers the auth routes. It is a no-op when auth is disabled.
@@ -227,7 +284,14 @@ func (s *Service) verifyAccessToken(ctx context.Context, raw string) (tokenStatu
 	}
 	idToken, err := p.verifier.Verify(ctx, raw)
 	if err != nil {
-		return tokenInvalid, nil
+		if !errors.As(err, new(*oidc.TokenExpiredError)) {
+			if refreshed, ok := s.refreshProvider(ctx, p); ok {
+				idToken, err = refreshed.verifier.Verify(ctx, raw)
+			}
+		}
+		if err != nil {
+			return tokenInvalid, nil
+		}
 	}
 
 	requiredRole := s.requiredRole()
